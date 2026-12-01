@@ -149,6 +149,85 @@ unset -f nginx systemctl
 ES_NGINX_GLOBALS="${WORK}/none" migrate_nginx_php_cache_control
 check "a server without the files is fine, and gets none" "$?:$([[ -e "${WORK}/none" ]] && echo created || echo absent)" "0:absent"
 
+echo "migrate_nginx_feed_cookies"
+FEED_CONF="${WORK}/feed/fcgi-cached.conf"
+mkdir -p "${WORK}/feed"
+# The file as it was from 2026-11-08: the rewrite before php-fpm.conf
+old_feed_file() {
+  cat > "${FEED_CONF}" << 'EOF'
+location / {
+  rewrite ^/old$ /new break;
+  try_files $uri $uri/ /index.php?$args;
+}
+
+location @es_feed {
+  # A comment
+  rewrite ^ /index.php break;
+  include /etc/nginx/globals/php-fpm.conf;
+  fastcgi_cache_valid 200 30m;
+}
+
+location @other {
+  rewrite ^ /index.php break;
+}
+EOF
+}
+run_feed_upgrade() {
+  local status=0
+  ES_NGINX_GLOBALS="${WORK}/feed" migrate_nginx_feed_cookies > /dev/null 2>&1 || status=$?
+  echo "${status}:${RELOADS}"
+}
+feed_is_unsafe() { if nginx_feed_skips_cookie_rule "$1"; then echo unsafe; else echo safe; fi; }
+NGINX_T=0
+RELOADS=0
+nginx() { return "${NGINX_T}"; }
+systemctl() { [[ "$1" == "reload" ]] && RELOADS=$((RELOADS + 1)); return 0; }
+old_feed_file
+check "the old order is recognized, and the current file is safe" \
+  "$(feed_is_unsafe "${FEED_CONF}") $(feed_is_unsafe "${REPO_ROOT}/config/etc/nginx/globals/fcgi-cached.conf")" "unsafe safe"
+ES_NGINX_GLOBALS="${WORK}/feed" migrate_nginx_feed_cookies > /dev/null
+check "the rewrite moves below php-fpm.conf, and Nginx reloads once" "$(feed_is_unsafe "${FEED_CONF}"):${RELOADS}" "safe:1"
+check "the feed location keeps all its lines" \
+  "$(sed -n '/@es_feed/,/^}/p' "${FEED_CONF}" | sed 's/^ *//' | paste -sd'~' -)" \
+  "location @es_feed {~# A comment~include /etc/nginx/globals/php-fpm.conf;~rewrite ^ /index.php break;~fastcgi_cache_valid 200 30m;~}"
+check "other locations stay as they are" "$(grep -c 'break;' "${FEED_CONF}"):$(sed -n '/@other/,/^}/p' "${FEED_CONF}" | grep -c 'rewrite')" "3:1"
+check "no backup file is left" "$(find "${WORK}/feed" -type f | wc -l | tr -d ' ')" "1"
+cp "${FEED_CONF}" "${WORK}/feed.after"
+ES_NGINX_GLOBALS="${WORK}/feed" migrate_nginx_feed_cookies > /dev/null
+check "running it again changes nothing" "$(cmp "${FEED_CONF}" "${WORK}/feed.after" && echo same):${RELOADS}" "same:1"
+old_feed_file
+# shellcheck disable=SC2016  # an Nginx variable, as text
+sed -i -e 's/^  rewrite ^ /\trewrite   ^ /' -e 's/@es_feed {/@es_feed  {\n  set $custom 1;/' "${FEED_CONF}"
+ES_NGINX_GLOBALS="${WORK}/feed" migrate_nginx_feed_cookies > /dev/null
+# shellcheck disable=SC2016  # an Nginx variable, as text
+check "a file with the owner's own changes is fixed, and keeps them" "$(feed_is_unsafe "${FEED_CONF}"):$(grep -c 'set $custom 1;' "${FEED_CONF}"):${RELOADS}" "safe:1:2"
+old_feed_file
+cp "${FEED_CONF}" "${WORK}/feed.before"
+NGINX_T=1
+check "a failed nginx -t is reported, and does not reload Nginx" "$(run_feed_upgrade)" "1:2"
+check "and puts the file back" "$(cmp "${FEED_CONF}" "${WORK}/feed.before" && find "${WORK}/feed" -type f | wc -l | tr -d ' ')" "1"
+NGINX_T=0
+printf 'location / {\n}\n' > "${FEED_CONF}"
+check "a file without the feed location is left alone" "$(run_feed_upgrade)" "0:2"
+unset -f nginx systemctl
+rm -f "${FEED_CONF}"
+check "a server without the file is fine" "$(run_feed_upgrade)" "0:2"
+
+# The "if" in php-fpm.conf must run wherever it is included: "break", "last", and "return" end
+# the rewrite rules of their location
+early_rewrites() {
+  awk '
+    FNR == 1 { early = "" }
+    /^[[:space:]]*location[[:space:]]/ { early = "" }
+    /^[[:space:]]*rewrite[[:space:]].*[[:space:]](break|last|redirect|permanent);/ || /^[[:space:]]*(break|return)[[:space:];]/ { early = FNR }
+    /^[[:space:]]*include[[:space:]].*\/php-fpm[.]conf;/ && early != "" { print FILENAME ":" early }
+  ' "$@"
+}
+mapfile -t NGINX_FILES < <(find "${REPO_ROOT}/config/etc/nginx" -name '*.conf')
+check "no Nginx location ends its rewrite rules before php-fpm.conf" "$(early_rewrites "${NGINX_FILES[@]}")" ""
+old_feed_file
+check "(that check finds the old order)" "$(early_rewrites "${FEED_CONF}" | grep -c ':')" "1"
+
 echo "install_fail2ban"
 printf '#!/bin/bash\necho run >> "%s/f2b-runs"\n' "${WORK}" > "${WORK}/fail2ban.sh"
 chmod +x "${WORK}/fail2ban.sh"

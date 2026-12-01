@@ -68,6 +68,8 @@ ONE_TIME_UPGRADES=(
   grant_site_users_table_stats
   # PHP: the SOAP extension (shipping and payment connectors, Site Health)
   ensure_php_soap
+  # Nginx: cached feeds and sitemaps never hand one visitor's cookie to another (security)
+  migrate_nginx_feed_cookies
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then

@@ -4,6 +4,12 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-11-30
+
+### 🔒 SECURITY
+
+- **Cached feeds and sitemaps no longer send one visitor's cookie to others:** since 2026-11-08, RSS feeds and sitemaps have been cached for 30 minutes, but the rule that removes cookies from cached responses did not run for them. If a plugin, a theme, or custom code set a cookie when a feed or sitemap was requested, everyone who opened the cached copy got the same cookie. If it was a session cookie, visitors could end up in the same session. Pages and posts were not affected, and neither were WooCommerce and WordPress login cookies. The next EngineScript update fixes existing servers: it corrects `fcgi-cached.conf`, tests Nginx's configuration, and reloads Nginx. Feeds and sitemaps that are already cached are then safe too, and still cached for 30 minutes.
+
 ## 2026-11-27
 
 ### ✨ NEW

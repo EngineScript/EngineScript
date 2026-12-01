@@ -227,6 +227,57 @@ function ensure_php_igbinary() {
 
 
 # ----------------------------------------------------------------
+# True when the feed location of a fcgi-cached.conf has a rewrite with "break" before its
+# php-fpm.conf, so the "if" there that removes cookies from cached responses never runs
+# Usage: nginx_feed_skips_cookie_rule <fcgi-cached.conf>
+function nginx_feed_skips_cookie_rule() {
+    awk '
+        /^[[:space:]]*location[[:space:]]+@es_feed[[:space:]]*[{]/ { feed = 1; next }
+        feed && /^[[:space:]]*[}]/ { exit }
+        feed && /^[[:space:]]*rewrite[[:space:]].*[[:space:]]break;/ { rewrite = 1 }
+        feed && /^[[:space:]]*include[[:space:]].*php-fpm[.]conf;/ { found = rewrite; exit }
+        END { exit !found }
+    ' "$1"
+}
+
+
+# ----------------------------------------------------------------
+# Nginx: cached feeds and sitemaps never hand one visitor's cookie to another
+#
+# The feed location (since 2026-11-08) ran "rewrite ... break" before it included php-fpm.conf.
+# "break" skips every later "if" in a location, and so the one that removes cookies from cached
+# responses. This moves the rewrite below the include, tests the configuration, and reloads
+# Nginx; feeds that are cached already are then served without their cookie too. Anything else
+# in the file stays as it is. When Nginx's test fails, the file is put back.
+function migrate_nginx_feed_cookies() {
+    local conf="${ES_NGINX_GLOBALS:-/etc/nginx/globals}/fcgi-cached.conf"
+    local backup="${conf}.pre-feed-cookies"
+
+    [[ -f "${conf}" ]] || return 0
+    nginx_feed_skips_cookie_rule "${conf}" || return 0
+
+    echo "Nginx: keeping cookies out of cached feeds and sitemaps..."
+    cp -p "${conf}" "${backup}" || return 1
+    # Written into the file itself, which keeps its owner and mode
+    awk '
+        /^[[:space:]]*location[[:space:]]+@es_feed[[:space:]]*[{]/ { feed = 1 }
+        feed && /^[[:space:]]*[}]/ { feed = 0 }
+        feed && !moved && /^[[:space:]]*rewrite[[:space:]].*[[:space:]]break;/ { held = held $0 "\n"; next }
+        { print }
+        feed && held != "" && /^[[:space:]]*include[[:space:]].*php-fpm[.]conf;/ { printf "%s", held; held = ""; moved = 1 }
+    ' "${backup}" > "${conf}"
+
+    if nginx_feed_skips_cookie_rule "${conf}" || ! nginx -t > /dev/null 2>&1; then
+        mv -f "${backup}" "${conf}"
+        echo "Error: ${conf} could not be changed, so it was put back: cached feeds and sitemaps can still send one visitor's cookie to others. In location @es_feed, move the rewrite line below the php-fpm.conf line, run nginx -t, and reload Nginx." >&2
+        return 1
+    fi
+    rm -f "${backup}"
+    systemctl reload nginx
+}
+
+
+# ----------------------------------------------------------------
 # Install PHP's SOAP extension on existing installs
 #
 # SOAP is in the standard PHP package list since 2026-11-27 (get_php_packages_array): shipping
