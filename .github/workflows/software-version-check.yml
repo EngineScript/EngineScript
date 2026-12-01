@@ -29,10 +29,48 @@ jobs:
 
       - name: Check Software Versions
         id: version-check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Initialize software versions changed flag and changelog
           SOFTWARE_VERSIONS_CHANGED=false
           CHANGELOG_CONTENT=""
+
+          # Lookups that failed. One never stops the others: the last step of the job reports them
+          # all, after the pull request is updated, and the run then shows as failed.
+          FAILED_LOOKUPS=()
+          lookup_failed() {
+            FAILED_LOOKUPS+=("$1")
+            echo "::warning::Lookup failed: $1 (keeping the current version)"
+          }
+
+          # Ask the GitHub API, with the workflow's token: requests without one share a small
+          # hourly limit with everything else on the runner's IP address. The token goes only to
+          # api.github.com (curl reads the header from standard input and follows no redirects).
+          # Sets GITHUB_ANSWER to the JSON. When the request fails, it logs why and sets an empty
+          # object or array, in which the lookups find no version.
+          # Usage: github_api <object|array> <path after https://api.github.com/>
+          GITHUB_API_FILE="$(mktemp)"
+          github_api() {
+            local type="$1" path="$2" status reason
+            : > "$GITHUB_API_FILE"
+            status=$(curl -sS --proto '=https' --max-time 30 --retry 3 -H @- \
+              -H "Accept: application/vnd.github+json" -o "$GITHUB_API_FILE" -w '%{http_code}' \
+              "https://api.github.com/${path}" <<< "Authorization: Bearer ${GH_TOKEN}") || true
+
+            if [[ "$status" == "200" ]] && jq -e --arg type "$type" 'type == $type' "$GITHUB_API_FILE" > /dev/null 2>&1; then
+              GITHUB_ANSWER=$(cat "$GITHUB_API_FILE")
+              return 0
+            fi
+
+            reason=$(jq -r '.message? // empty' "$GITHUB_API_FILE" 2> /dev/null | head -n 1 | cut -c1-200)
+            echo "::warning::GitHub API: ${path} answered HTTP ${status:-000}: ${reason:-no usable answer}"
+            if [[ "$type" == "array" ]]; then
+              GITHUB_ANSWER="[]"
+            else
+              GITHUB_ANSWER="{}"
+            fi
+          }
 
           # Function to compare version numbers
           version_gt() {
@@ -98,7 +136,12 @@ jobs:
           for mariadb_var in MARIADB_VER MARIADB_PREV_VER; do
             mariadb_current="$(get_current_version "${mariadb_var}")"
             if [[ "${mariadb_current}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              check_version "${mariadb_var}" "$(latest_mariadb "${mariadb_current%.*}")"
+              mariadb_latest="$(latest_mariadb "${mariadb_current%.*}")"
+              if [[ -n "$mariadb_latest" ]]; then
+                check_version "${mariadb_var}" "$mariadb_latest"
+              else
+                lookup_failed "MariaDB ${mariadb_current%.*}"
+              fi
             else
               echo "::debug::${mariadb_var} is '${mariadb_current}': no MariaDB series to check"
             fi
@@ -106,7 +149,8 @@ jobs:
 
           # EngineScript Site Exporter Plugin
           echo "::debug::Fetching ES_SE Plugin version..."
-          ES_SE_API_RESPONSE=$(curl -s https://api.github.com/repos/EngineScript/enginescript-site-exporter/releases/latest)
+          github_api object "repos/EngineScript/enginescript-site-exporter/releases/latest"
+          ES_SE_API_RESPONSE="$GITHUB_ANSWER"
           echo "::debug::ES_SE API Response: $ES_SE_API_RESPONSE"
 
           LATEST_ES_SE=$(echo "$ES_SE_API_RESPONSE" | jq -r '.tag_name // empty' | sed 's/v//')
@@ -116,12 +160,13 @@ jobs:
           if [[ -n "$LATEST_ES_SE" && "$LATEST_ES_SE" != "null" ]]; then
             check_version "ES_SE_PLUGIN_VER" "$LATEST_ES_SE"
           else
-            echo "::warning::Failed to fetch ES_SE Plugin version, keeping current version"
+            lookup_failed "ES_SE Plugin"
           fi
 
           # EngineScript Site Optimizer Plugin
           echo "::debug::Fetching ES_SO Plugin version..."
-          ES_SO_API_RESPONSE=$(curl -s https://api.github.com/repos/EngineScript/enginescript-site-optimizer/releases/latest)
+          github_api object "repos/EngineScript/enginescript-site-optimizer/releases/latest"
+          ES_SO_API_RESPONSE="$GITHUB_ANSWER"
           echo "::debug::ES_SO API Response: $ES_SO_API_RESPONSE"
 
           LATEST_ES_SO=$(echo "$ES_SO_API_RESPONSE" | jq -r '.tag_name // empty' | sed 's/^v//')
@@ -135,12 +180,13 @@ jobs:
           if [[ -n "$LATEST_ES_SO" && "$LATEST_ES_SO" != "null" ]]; then
             check_version "ES_SO_PLUGIN_VER" "$LATEST_ES_SO"
           else
-            echo "::warning::Failed to fetch ES_SO Plugin version, keeping current version"
+            lookup_failed "ES_SO Plugin"
           fi
 
           # PCRE2
           echo "::debug::Fetching PCRE2 version..."
-          PCRE2_API_RESPONSE=$(curl -s https://api.github.com/repos/PCRE2Project/pcre2/releases/latest)
+          github_api object "repos/PCRE2Project/pcre2/releases/latest"
+          PCRE2_API_RESPONSE="$GITHUB_ANSWER"
           echo "::debug::PCRE2 API Response: $PCRE2_API_RESPONSE"
 
           LATEST_PCRE2=$(echo "$PCRE2_API_RESPONSE" | jq -r '.tag_name // empty' | sed 's/pcre2-//')
@@ -149,12 +195,13 @@ jobs:
           if [[ -n "$LATEST_PCRE2" && "$LATEST_PCRE2" != "null" ]]; then
             check_version "PCRE2_VER" "$LATEST_PCRE2"
           else
-            echo "::warning::Failed to fetch PCRE2 version, keeping current version"
+            lookup_failed "PCRE2"
           fi
 
           # OpenSSL (latest stable release of any series; alpha, beta, and pre-releases excluded)
           echo "::debug::Fetching OpenSSL version..."
-          OPENSSL_API_RESPONSE=$(curl -s "https://api.github.com/repos/openssl/openssl/releases?per_page=100")
+          github_api array "repos/openssl/openssl/releases?per_page=100"
+          OPENSSL_API_RESPONSE="$GITHUB_ANSWER"
           echo "::debug::OpenSSL API Response: $(echo "$OPENSSL_API_RESPONSE" | jq -r '[.[]?.tag_name][0:5]')"
 
           LATEST_OPENSSL=$(echo "$OPENSSL_API_RESPONSE" |
@@ -168,7 +215,7 @@ jobs:
           if [[ -n "$LATEST_OPENSSL" && "$LATEST_OPENSSL" != "null" ]]; then
             check_version "OPENSSL_VER" "$LATEST_OPENSSL"
           else
-            echo "::warning::Failed to fetch OpenSSL version, keeping current version"
+            lookup_failed "OpenSSL"
           fi
 
           # NGINX mainline (latest release with an odd minor version, for example 1.31.x)
@@ -186,26 +233,33 @@ jobs:
           # Verify the version exists on nginx.org before accepting it
           if [[ -n "$LATEST_NGINX" ]]; then
             echo "::debug::Verifying nginx-${LATEST_NGINX}.tar.gz exists on nginx.org..."
-            NGINX_DOWNLOAD_STATUS=$(curl -s -o /dev/null -w '%{http_code}' --head "https://nginx.org/download/nginx-${LATEST_NGINX}.tar.gz")
+            NGINX_DOWNLOAD_STATUS=$(curl -s -o /dev/null -w '%{http_code}' --head "https://nginx.org/download/nginx-${LATEST_NGINX}.tar.gz") || true
             if [[ "$NGINX_DOWNLOAD_STATUS" == "200" ]]; then
               echo "::debug::Confirmed: nginx-${LATEST_NGINX}.tar.gz is available for download"
               check_version "NGINX_VER" "$LATEST_NGINX"
-            else
+            elif [[ "$NGINX_DOWNLOAD_STATUS" == "404" ]]; then
               echo "::warning::nginx-${LATEST_NGINX}.tar.gz not found on nginx.org, keeping current version"
+            else
+              lookup_failed "NGINX download on nginx.org (HTTP ${NGINX_DOWNLOAD_STATUS:-000})"
             fi
           else
-            echo "::warning::Failed to fetch NGINX version from GitHub, keeping current version"
+            lookup_failed "NGINX"
           fi
 
           # phpMyAdmin
           LATEST_PMA=$(curl -s https://www.phpmyadmin.net/downloads/ |
             grep -oP 'phpMyAdmin-\K[0-9]+\.[0-9]+\.[0-9]+(?=-all-languages\.zip)' |
             head -n1)
-          check_version "PHPMYADMIN_VER" "$LATEST_PMA"
+          if [[ -n "$LATEST_PMA" ]]; then
+            check_version "PHPMYADMIN_VER" "$LATEST_PMA"
+          else
+            lookup_failed "phpMyAdmin"
+          fi
 
           # Zlib
           echo "::debug::Fetching Zlib version..."
-          ZLIB_API_RESPONSE=$(curl -s https://api.github.com/repos/madler/zlib/tags)
+          github_api array "repos/madler/zlib/tags"
+          ZLIB_API_RESPONSE="$GITHUB_ANSWER"
           echo "::debug::Zlib API Response: $(echo "$ZLIB_API_RESPONSE" | jq -r '.[0:3]')"
 
           LATEST_ZLIB=$(echo "$ZLIB_API_RESPONSE" | jq -r '.[0].name // empty' | sed 's/v//')
@@ -214,12 +268,13 @@ jobs:
           if [[ -n "$LATEST_ZLIB" && "$LATEST_ZLIB" != "null" ]]; then
             check_version "ZLIB_VER" "$LATEST_ZLIB"
           else
-            echo "::warning::Failed to fetch Zlib version, keeping current version"
+            lookup_failed "Zlib"
           fi
 
           # zlib-ng
           echo "::debug::Fetching zlib-ng version..."
-          ZLIB_NG_API_RESPONSE=$(curl -s https://api.github.com/repos/zlib-ng/zlib-ng/releases/latest)
+          github_api object "repos/zlib-ng/zlib-ng/releases/latest"
+          ZLIB_NG_API_RESPONSE="$GITHUB_ANSWER"
           echo "::debug::zlib-ng API Response: $ZLIB_NG_API_RESPONSE"
 
           LATEST_ZLIB_NG=$(echo "$ZLIB_NG_API_RESPONSE" | jq -r '.tag_name // empty')
@@ -228,12 +283,13 @@ jobs:
           if [[ -n "$LATEST_ZLIB_NG" && "$LATEST_ZLIB_NG" != "null" ]]; then
             check_version "ZLIB_NG_VER" "$LATEST_ZLIB_NG"
           else
-            echo "::warning::Failed to fetch zlib-ng version, keeping current version"
+            lookup_failed "zlib-ng"
           fi
 
           # zlib-rs
           echo "::debug::Fetching zlib-rs version..."
-          ZLIB_RS_API_RESPONSE=$(curl -s https://api.github.com/repos/trifectatechfoundation/zlib-rs/releases/latest)
+          github_api object "repos/trifectatechfoundation/zlib-rs/releases/latest"
+          ZLIB_RS_API_RESPONSE="$GITHUB_ANSWER"
           echo "::debug::zlib-rs API Response: $ZLIB_RS_API_RESPONSE"
 
           LATEST_ZLIB_RS=$(echo "$ZLIB_RS_API_RESPONSE" | jq -r '.tag_name // empty')
@@ -242,12 +298,13 @@ jobs:
           if [[ -n "$LATEST_ZLIB_RS" && "$LATEST_ZLIB_RS" != "null" ]]; then
             check_version "ZLIB_RS_VER" "$LATEST_ZLIB_RS"
           else
-            echo "::warning::Failed to fetch zlib-rs version, keeping current version"
+            lookup_failed "zlib-rs"
           fi
 
           # NGINX Headers More Module
           echo "::debug::Fetching NGINX Headers More Module version..."
-          NGINX_HEADER_API_RESPONSE=$(curl -s https://api.github.com/repos/openresty/headers-more-nginx-module/tags)
+          github_api array "repos/openresty/headers-more-nginx-module/tags"
+          NGINX_HEADER_API_RESPONSE="$GITHUB_ANSWER"
           echo "::debug::NGINX Headers API Response: $(echo "$NGINX_HEADER_API_RESPONSE" | jq -r '.[0:3]')"
 
           # Filter for stable releases only (exclude pre-releases and dev versions)
@@ -261,12 +318,13 @@ jobs:
           if [[ -n "$LATEST_NGINX_HEADER" && "$LATEST_NGINX_HEADER" != "null" ]]; then
             check_version "NGINX_HEADER_VER" "$LATEST_NGINX_HEADER"
           else
-            echo "::warning::Failed to fetch NGINX Headers More Module version, keeping current version"
+            lookup_failed "NGINX Headers More Module"
           fi
 
           # NGINX Cache Purge Module
           echo "::debug::Fetching NGINX Cache Purge Module version..."
-          NGINX_PURGE_API_RESPONSE=$(curl -s "https://api.github.com/repos/nginx-modules/ngx_cache_purge/tags?per_page=100")
+          github_api array "repos/nginx-modules/ngx_cache_purge/tags?per_page=100"
+          NGINX_PURGE_API_RESPONSE="$GITHUB_ANSWER"
           echo "::debug::NGINX Purge API Response: $(echo "$NGINX_PURGE_API_RESPONSE" | jq -r '[.[]?.name][0:5]')"
 
           # Latest stable tag only (release candidates such as 4.0.0-rc2 are excluded)
@@ -280,14 +338,14 @@ jobs:
           if [[ -n "$LATEST_NGINX_PURGE" && "$LATEST_NGINX_PURGE" != "null" ]]; then
             check_version "NGINX_PURGE_VER" "$LATEST_NGINX_PURGE"
           else
-            echo "::warning::Failed to fetch NGINX Cache Purge Module version, keeping current version"
+            lookup_failed "NGINX Cache Purge Module"
           fi
 
 
           # Font Awesome: the control panel loads it from cdnjs, so the version comes from cdnjs,
           # which lists only what it serves. Stable releases only: x.y.z, no beta or release candidate.
           echo "::debug::Fetching Font Awesome versions from cdnjs..."
-          FONTAWESOME_CDNJS_RESPONSE=$(curl -s https://api.cdnjs.com/libraries/font-awesome?fields=versions)
+          FONTAWESOME_CDNJS_RESPONSE=$(curl -s https://api.cdnjs.com/libraries/font-awesome?fields=versions) || true
           LATEST_FONTAWESOME=$(echo "$FONTAWESOME_CDNJS_RESPONSE" | jq -r '.versions[]? // empty' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
           echo "::debug::Latest stable Font Awesome on cdnjs: '$LATEST_FONTAWESOME'"
 
@@ -296,18 +354,22 @@ jobs:
           if [[ -n "$LATEST_FONTAWESOME" ]] && curl -sfI --max-time 30 "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/${LATEST_FONTAWESOME}/css/all.min.css" > /dev/null; then
             check_version "FONTAWESOME_VER" "$LATEST_FONTAWESOME"
           else
-            echo "::warning::Failed to find a Font Awesome release that cdnjs serves, keeping current version"
+            lookup_failed "Font Awesome on cdnjs"
           fi
 
           # Font Awesome's own latest stable release: a warning when cdnjs falls behind it
-          FONTAWESOME_RELEASE=$(curl -s https://api.github.com/repos/FortAwesome/Font-Awesome/releases | jq -r '[.[] | select(.prerelease == false and .draft == false) | .tag_name | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))] | first // empty')
-          if [[ -n "$FONTAWESOME_RELEASE" && -n "$LATEST_FONTAWESOME" ]] && version_gt "$FONTAWESOME_RELEASE" "$LATEST_FONTAWESOME"; then
+          github_api array "repos/FortAwesome/Font-Awesome/releases"
+          FONTAWESOME_RELEASE=$(echo "$GITHUB_ANSWER" | jq -r '[.[] | select(.prerelease == false and .draft == false) | .tag_name | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))] | first // empty')
+          if [[ -z "$FONTAWESOME_RELEASE" ]]; then
+            lookup_failed "Font Awesome's own release"
+          elif [[ -n "$LATEST_FONTAWESOME" ]] && version_gt "$FONTAWESOME_RELEASE" "$LATEST_FONTAWESOME"; then
             echo "::warning::Font Awesome ${FONTAWESOME_RELEASE} is released, but cdnjs serves only ${LATEST_FONTAWESOME}; the control panel stays on what cdnjs serves"
           fi
 
           # TinyFileManager
           echo "::debug::Fetching TinyFileManager version..."
-          TFM_API_RESPONSE=$(curl -s https://api.github.com/repos/prasathmani/tinyfilemanager/releases/latest)
+          github_api object "repos/prasathmani/tinyfilemanager/releases/latest"
+          TFM_API_RESPONSE="$GITHUB_ANSWER"
           echo "::debug::TinyFileManager API Response: $TFM_API_RESPONSE"
 
           LATEST_TFM=$(echo "$TFM_API_RESPONSE" | jq -r '.tag_name // empty')
@@ -316,7 +378,7 @@ jobs:
           if [[ -n "$LATEST_TFM" && "$LATEST_TFM" != "null" ]]; then
             check_version "TINYFILEMANAGER_VER" "$LATEST_TFM"
           else
-            echo "::warning::Failed to fetch TinyFileManager version, keeping current version"
+            lookup_failed "TinyFileManager"
           fi
 
           # PHP builds from the Sury repository, one per supported PHP version (PHP_TESTED_BUILDS).
@@ -379,6 +441,11 @@ jobs:
           if ! git diff --quiet -- README.md && [[ "$SOFTWARE_VERSIONS_CHANGED" != true ]]; then
             SOFTWARE_VERSIONS_CHANGED=true
             CHANGELOG_CONTENT="| README version table | out of date | **matches enginescript-variables.txt** |"
+          fi
+
+          # The failed lookups, for the last step of the job
+          if (( ${#FAILED_LOOKUPS[@]} > 0 )); then
+            echo "failed_lookups=$(printf '%s; ' "${FAILED_LOOKUPS[@]}")" >> "$GITHUB_OUTPUT"
           fi
 
           # Output results if software versions changed
@@ -446,3 +513,13 @@ jobs:
           labels: |
             automated
             dependencies
+
+      # Runs after the pull request step, so the versions that were found still reach it
+      - name: Report failed lookups
+        if: ${{ !cancelled() && steps.version-check.outputs.failed_lookups != '' }}
+        env:
+          FAILED_LOOKUPS: ${{ steps.version-check.outputs.failed_lookups }}
+        run: |
+          echo "Lookups that failed (their current versions were kept): ${FAILED_LOOKUPS}" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Lookups that failed: ${FAILED_LOOKUPS} See the warnings of the version check."
+          exit 1
