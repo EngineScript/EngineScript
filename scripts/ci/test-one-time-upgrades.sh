@@ -196,8 +196,10 @@ cp "${FEED_CONF}" "${WORK}/feed.after"
 ES_NGINX_GLOBALS="${WORK}/feed" migrate_nginx_feed_cookies > /dev/null
 check "running it again changes nothing" "$(cmp "${FEED_CONF}" "${WORK}/feed.after" && echo same):${RELOADS}" "same:1"
 old_feed_file
+# shellcheck disable=SC2016  # an Nginx variable, as text
 sed -i -e 's/^  rewrite ^ /\trewrite   ^ /' -e 's/@es_feed {/@es_feed  {\n  set $custom 1;/' "${FEED_CONF}"
 ES_NGINX_GLOBALS="${WORK}/feed" migrate_nginx_feed_cookies > /dev/null
+# shellcheck disable=SC2016  # an Nginx variable, as text
 check "a file with the owner's own changes is fixed, and keeps them" "$(feed_is_unsafe "${FEED_CONF}"):$(grep -c 'set $custom 1;' "${FEED_CONF}"):${RELOADS}" "safe:1:2"
 old_feed_file
 cp "${FEED_CONF}" "${WORK}/feed.before"
