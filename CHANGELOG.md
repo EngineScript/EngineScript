@@ -6,6 +6,10 @@ Changes are organized by date, with the most recent changes listed first.
 
 ## 2026-12-01
 
+### 🔒 SECURITY
+
+- **Redis no longer listens on a network port:** Redis accepted connections on `127.0.0.1:6379` with no password, so any program on the server, under any user, could read or empty every site's object cache. WordPress has always reached Redis through its socket, and now the control panel's Redis status and clear button and EngineScript's cache-clearing step do too, so Redis listens on no TCP port (`port 0`). Only root and the web server's user (`www-data`) can open the socket. The next EngineScript update changes existing servers without restarting Redis, so every site's cache stays warm and no site shows the Redis Object Cache error page. If you connected something else to Redis over TCP, point it at `/run/redis/redis-server.sock`.
+
 ### 🐛 FIXES
 
 - **The control panel's logs are rotated:** `enginescript-api.log` and `enginescript-api-security.log` in `/var/log/EngineScript` were never rotated, so they could grow without limit. They are now rotated monthly, or at the daily logrotate run once one passes 10 MB, and six compressed copies are kept. The control panel writes to the new file straight away, with no restart. Existing servers get the rule with their next EngineScript update.

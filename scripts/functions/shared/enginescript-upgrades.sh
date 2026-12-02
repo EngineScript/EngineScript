@@ -404,6 +404,27 @@ function migrate_redis_lazy_user_flush() {
     fi
 }
 
+# Existing servers: Redis stops listening on TCP (port 0 in redis.conf). WordPress, the control
+# panel, and EngineScript's scripts reach it through its socket; over TCP, any local process
+# could read or empty every site's cache without a password. The one-time upgrades run before
+# the new control panel is copied, so this changes the file only: the panel's installer applies
+# it to the running Redis afterwards (apply_redis_port_setting), and Redis reads it when it
+# next starts.
+function migrate_redis_tcp_off() {
+    local redis_conf="${ES_REDIS_CONF:-/etc/redis/redis.conf}"
+
+    [[ -f "${redis_conf}" ]] || return 0
+    grep -qE '^port[[:space:]]+0[[:space:]]*$' "${redis_conf}" && return 0
+
+    echo "Redis: turning off its TCP port (port 0); everything reaches it through its socket."
+    if grep -qE '^port[[:space:]]' "${redis_conf}"; then
+        sed -i -E 's/^port[[:space:]].*/port 0/' "${redis_conf}"
+    else
+        echo "port 0" >> "${redis_conf}"
+    fi
+    grep -qE '^port[[:space:]]+0[[:space:]]*$' "${redis_conf}"
+}
+
 # ----------------------------------------------------------------
 # Keep WordPress's Cache-Control on PHP responses
 #
