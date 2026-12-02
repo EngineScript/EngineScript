@@ -14,6 +14,8 @@ on:
         required: false
         type: string
 
+permissions: {}  # Deny all by default; specific permissions granted at job level
+
 jobs:
   triage:
     if: github.event_name == 'issues' || github.event_name == 'pull_request'
