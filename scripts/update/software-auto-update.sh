@@ -98,44 +98,18 @@ if part_is_on "nginx" "Nginx"; then
     /usr/local/bin/enginescript/scripts/update/nginx-update.sh || exit 1
 fi
 
-# PHP: the tested patch release of the installed version (php_auto_update_target)
+# PHP: its patch releases come through apt. A newer supported version gets a note only.
 INSTALLED_PHP="$(get_installed_php_version)"
-if [[ -n "${INSTALLED_PHP}" ]]; then
-  NEWER_PHP="$(php_newer_version "${INSTALLED_PHP}")"
-  if [[ -n "${NEWER_PHP}" ]]; then
-    auto_update_notice_once "php-version" "${NEWER_PHP}" \
-      "EngineScript now supports PHP ${NEWER_PHP}. This server runs PHP ${INSTALLED_PHP}, which keeps getting patch releases. Switching is never automatic: check that your plugins and themes support PHP ${NEWER_PHP}, then use es.menu > Update Software > Switch PHP Version."
-  fi
-  if part_is_on "php" "PHP"; then
-    apt-get update --allow-releaseinfo-change -y > /dev/null 2>&1
-    php_target() { php_auto_update_target "${INSTALLED_PHP}"; }
-    PHP_TARGET="$(php_target 2> /dev/null)"
-    update_part "php" "PHP" php_target "PHP ${PHP_TARGET:-${INSTALLED_PHP}}" \
-      /usr/local/bin/enginescript/scripts/update/php-patch-update.sh --build "${PHP_TARGET}" || exit 1
-  fi
+NEWER_PHP="$(php_newer_version "${INSTALLED_PHP}")"
+if [[ -n "${NEWER_PHP}" ]]; then
+  auto_update_notice_once "php-version" "${NEWER_PHP}" \
+    "PHP ${NEWER_PHP} is available in EngineScript. This server runs PHP ${INSTALLED_PHP}, and nothing changes automatically. Switching affects every site on a server, so try it on a separate test server first. Check that your plugins and themes support PHP ${NEWER_PHP}, then use es.menu > Update Software > Switch PHP Version."
 fi
 
-# MariaDB: a newer patch release of the installed series (mariadb_auto_update_target), which is
-# MARIADB_VER's series or the previous one (MARIADB_PREV_VER)
+# MariaDB: its patch releases come through apt too. A newer series gets a note only.
 NEWER_MARIADB="$(mariadb_newer_series)"
 if [[ -n "${NEWER_MARIADB}" ]]; then
   INSTALLED_MARIADB="$(mariadb_installed_version)"
-  if [[ -n "$(mariadb_series_release "${INSTALLED_MARIADB%.*}")" ]]; then
-    MARIADB_SERIES_NOTE="It keeps getting MariaDB ${INSTALLED_MARIADB%.*} patch releases, but is not moved to the new series automatically."
-  else
-    MARIADB_SERIES_NOTE="EngineScript no longer updates that series, and does not move it to the new one automatically."
-  fi
   auto_update_notice_once "mariadb-series" "${NEWER_MARIADB%.*}" \
-    "EngineScript now installs MariaDB ${NEWER_MARIADB%.*}. This server runs MariaDB ${INSTALLED_MARIADB}. ${MARIADB_SERIES_NOTE} When you are ready, use es.menu > Update Software > Update MariaDB (every database is backed up first)."
-fi
-if part_is_on "mariadb" "MariaDB"; then
-  MARIADB_TARGET="$(mariadb_auto_update_target)"
-  # Not while a backup runs: both dump every database. A backup that starts during the update
-  # skips its run, and the update's own dump covers it.
-  if [[ -n "${MARIADB_TARGET}" ]] && ! acquire_lock "backup" 2> /dev/null; then
-    echo "MariaDB: a backup is running; the update waits for the next day."
-  else
-    update_part "mariadb" "MariaDB" mariadb_auto_update_target "MariaDB ${MARIADB_TARGET}" \
-      /usr/local/bin/enginescript/scripts/update/mariadb-update.sh --version "${MARIADB_TARGET}" || exit 1
-  fi
+    "EngineScript now installs MariaDB ${NEWER_MARIADB%.*}. This server runs MariaDB ${INSTALLED_MARIADB}, stays on the ${INSTALLED_MARIADB%.*} series, and can get its patch releases with apt. When you are ready to move, use es.menu > Update Software > Update MariaDB (every database is backed up first)."
 fi

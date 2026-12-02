@@ -4,6 +4,24 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-01
+
+### ✨ NEW
+
+- **Current Notices in the README:** the [README](README.md) now lists important messages for server owners below Minimum Requirements. ACTION means you need to do something, WARNING means something to know soon, and AVAILABLE means a new version you can try before it becomes the default. Each notice ends after 60 days.
+
+### 🔄 CHANGED
+
+- **PHP and MariaDB patch releases come through apt again:** they are no longer installed automatically, security fixes included. Install them regularly with Update Ubuntu Software under Update Software in `es.menu`, which keeps EngineScript's configuration files, or with `apt update` and `apt upgrade`. The `AUTO_UPDATE_PHP` and `AUTO_UPDATE_MARIADB` options are gone, and the next EngineScript update removes them from your options file. Update PHP Patch Release is gone from the menu. Nginx is compiled on the server, so `AUTO_UPDATE_NGINX` still works as before.
+- **apt now offers MariaDB patch releases:** EngineScript's MariaDB repository was set to one exact release, so apt could never offer a newer one. The next EngineScript update changes it to the repository of your installed series: servers on 11.8 get 11.8 releases, and servers on 12.3 get 12.3 releases. apt does not move a server to another series. Moving from 11.8 to 12.3 is still a separate step, Update MariaDB in `es.menu`, with a backup of every database first. New servers still start with the exact MariaDB release EngineScript tested.
+
+### 🐛 FIXES
+
+- **Update MariaDB keeps a newer patch release:** when apt has already installed a newer patch release than the one EngineScript names, Update MariaDB no longer installs the older one.
+- **A failed move to a new MariaDB series no longer leaves its repository behind:** after a failed Update MariaDB, the repository of the new series could stay in place, and a later `apt upgrade` would have moved the server to that series. Update MariaDB now puts the previous repository back.
+- **Adding PHP's SOAP and igbinary extensions keeps your PHP configuration:** when an EngineScript update adds one of them to an existing server, apt can update the rest of PHP too. If that update also changed one of PHP's configuration files, apt could stop to ask which version to keep, with nobody there to answer. It now keeps the installed files.
+- **Notes about new PHP versions and MariaDB series no longer get lost:** without a Pushbullet token, these one-time notes were never sent but were still marked as sent. They are now marked as sent only after they were, so servers that add a token later get them too.
+
 ## 2026-11-30
 
 ### 🔒 SECURITY

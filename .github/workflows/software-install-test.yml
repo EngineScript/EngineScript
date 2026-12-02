@@ -1,8 +1,8 @@
-# Installs the PHP builds and the MariaDB release that enginescript-variables.txt names, on both
-# supported Ubuntu releases, with EngineScript's configuration. Servers with the automatic software
-# updates on (AUTO_UPDATE_PHP, AUTO_UPDATE_MARIADB) install exactly these about a day after they
-# reach master, so a version PR must not be merged while this fails. The Nginx build has its own
-# workflow (enginescript-build-test.yml).
+# Installs PHP and MariaDB on both supported Ubuntu releases, with EngineScript's configuration:
+# the newest packages that the Sury repository offers for each supported PHP version, as servers
+# get them with apt, and the exact MariaDB release that enginescript-variables.txt names, as new
+# servers and Update MariaDB install it. The weekly run finds a new PHP package that does not
+# work with EngineScript. The Nginx build has its own workflow (enginescript-build-test.yml).
 
 name: Software Install Test
 
@@ -25,6 +25,8 @@ name: Software Install Test
   # must report on each one. The "changes" job skips the tests when the change is outside
   # the paths above (keep its list the same as that one).
   pull_request:
+  schedule:
+    - cron: '0 8 * * 1'  # Mondays at 8:00 AM UTC
   workflow_dispatch:
 
 permissions:
@@ -124,19 +126,9 @@ jobs:
           #!/usr/bin/env bash
           # Runs as root, with EngineScript's settings and shared functions
           source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh || exit 1
-          source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-auto-update.sh || exit 1
           failed=0
           for ver in "${SUPPORTED_PHP_VERSIONS[@]}"; do
             echo "::group::PHP ${ver}"
-            tested="$(php_tested_build "${ver}")"
-            candidate="$(php_build_of "$(apt-cache policy "php${ver}-fpm" | sed -n 's/^ *Candidate: //p')")"
-            echo "Tested build: ${tested:-none}; Sury offers: ${candidate:-none}"
-            if [[ -z "${tested}" || "${candidate}" != "${tested}" ]]; then
-              echo "::error::PHP ${ver}: Sury offers ${candidate:-nothing}, but PHP_TESTED_BUILDS names ${tested:-nothing}. Servers would wait; record the offered build (software-version-check.yml) or check the repository."
-              failed=1
-              echo "::endgroup::"
-              continue
-            fi
             mapfile -t packages < <(get_php_packages_array "${ver}")
             if ! DEBIAN_FRONTEND=noninteractive apt-get install -qy -o Dpkg::Options::=--force-confold "${packages[@]}"; then
               echo "::error::PHP ${ver}: the packages did not install"
@@ -144,11 +136,7 @@ jobs:
               echo "::endgroup::"
               continue
             fi
-            installed="$(php_build_of "$(dpkg-query -W -f='${Version}' "php${ver}-fpm")")"
-            if [[ "${installed}" != "${tested}" ]]; then
-              echo "::error::PHP ${ver}: installed ${installed}, not the tested ${tested}"
-              failed=1
-            fi
+            echo "Installed: $(dpkg-query -W -f='${Version}' "php${ver}-fpm")"
             # EngineScript's php.ini, php-fpm.conf, and pool, tuned; ends with php-fpm -t
             if ! /usr/local/bin/enginescript/scripts/update/php-config-update.sh "${ver}"; then
               echo "::error::PHP ${ver}: EngineScript's configuration failed (php-config-update.sh)"
@@ -173,7 +161,7 @@ jobs:
               systemctl status "php${ver}-fpm" --no-pager | tail -20
               failed=1
             fi
-            for module in igbinary imagick intl mbstring mysqli redis "Zend OPcache" zip; do
+            for module in igbinary imagick intl mbstring mysqli redis soap "Zend OPcache" zip; do
               if ! "php${ver}" -m | grep -qxF "${module}"; then
                 echo "::error::PHP ${ver}: the ${module} extension is not loaded"
                 failed=1
@@ -279,6 +267,17 @@ jobs:
             failed=1
           fi
           mariadb-upgrade --force > /dev/null || { echo "::error::mariadb-upgrade failed"; failed=1; }
+          # As the end of es.install does: the series' repository, so apt gets its patch releases
+          series="${installed%.*}"
+          use_mariadb_series_repository || failed=1
+          addresses="$(grep -rhoE '[/]mariadb-server/[0-9.]+/' /etc/apt/sources.list.d | sort -u)"
+          candidate="$(apt-cache policy mariadb-server | sed -n 's/^ *Candidate: //p')"
+          if [[ "${addresses}" == "/mariadb-server/${series}/" && "${candidate}" == *":${series}."* ]]; then
+            echo "apt uses MariaDB's ${series} repository, which offers ${candidate}"
+          else
+            echo "::error::apt does not use MariaDB's ${series} repository (addresses: ${addresses:-none}; offered: ${candidate:-none})"
+            failed=1
+          fi
           exit "${failed}"
           EOF
           sudo --preserve-env=MARIADB_VER bash /tmp/mariadb-install-test.sh
