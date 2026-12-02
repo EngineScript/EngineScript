@@ -4,6 +4,12 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-01
+
+### 🐛 FIXES
+
+- **The control panel's logs are rotated:** `enginescript-api.log` and `enginescript-api-security.log` in `/var/log/EngineScript` were never rotated, so they could grow without limit. They are now rotated monthly, or at the daily logrotate run once one passes 10 MB, and six compressed copies are kept. The control panel writes to the new file straight away, with no restart. Existing servers get the rule with their next EngineScript update.
+
 ## 2026-11-30
 
 ### 🔒 SECURITY

@@ -1,4 +1,4 @@
-# Scheduled jobs' logs only. Install, update, and vhost logs in this folder are kept whole.
+# Scheduled jobs' logs. Install, update, and vhost logs in this folder are kept whole.
 /var/log/EngineScript/cron-*.log /var/log/EngineScript/enginescript-backup.log {
     monthly
     missingok
@@ -7,4 +7,19 @@
     delaycompress
     notifempty
     create 0600 root root
+}
+
+# The control panel's logs. PHP-FPM writes them as www-data and opens the file for every line,
+# so the panel moves to the new file at once, without a reload. The folder belongs to root, so
+# logrotate needs no su line. maxsize rotates a log early, at the daily logrotate run, when it
+# passes 10 MB (a flood of refused requests). The mode matches set_enginescript_log_permissions.
+/var/log/EngineScript/enginescript-api.log /var/log/EngineScript/enginescript-api-security.log {
+    monthly
+    maxsize 10M
+    missingok
+    rotate 6
+    compress
+    delaycompress
+    notifempty
+    create 0644 www-data www-data
 }
