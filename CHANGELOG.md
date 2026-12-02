@@ -6,6 +6,10 @@ Changes are organized by date, with the most recent changes listed first.
 
 ## 2026-12-01
 
+### 🔒 SECURITY
+
+- **Responses to requests with an Authorization header are no longer cached:** a plugin, an API tool, or your own code can use this header to choose what a page shows, and the FastCGI cache could then hand that response to other visitors. Requests with the header now skip the cache, and their responses are never stored. WordPress's own logins already avoid this: application passwords work only on the REST API, which always skips the cache. Pages behind a password that your browser asks for (HTTP Basic authentication) are no longer cached on live sites, so they now load like pages for logged-in users; staging sites already skipped the cache. Existing servers get the change with their next EngineScript update. Copies already in the cache stay until they expire; run `es.cache` to clear them now.
+
 ### 🐛 FIXES
 
 - **The control panel's logs are rotated:** `enginescript-api.log` and `enginescript-api-security.log` in `/var/log/EngineScript` were never rotated, so they could grow without limit. They are now rotated monthly, or at the daily logrotate run once one passes 10 MB, and six compressed copies are kept. The control panel writes to the new file straight away, with no restart. Existing servers get the rule with their next EngineScript update.

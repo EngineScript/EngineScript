@@ -278,6 +278,90 @@ function migrate_nginx_feed_cookies() {
 
 
 # ----------------------------------------------------------------
+# Nginx: responses to requests with an Authorization header are never cached
+#
+# API tools and custom code can use the header to choose what a response shows, and a cached
+# copy could then reach another visitor. This adds the $es_http_authorization map to
+# map-cache.conf, below the $es_no_cache_setcookie map, and the variable to fastcgi_cache_bypass
+# and fastcgi_no_cache in nginx.conf. Then it tests the configuration and reloads Nginx. Copies
+# already in the cache stay until they expire; es.cache clears them.
+#
+# When either nginx.conf line is not EngineScript's own, or Nginx's test fails, both files stay
+# as they were and the upgrade fails, so it runs again on the next update. The next Nginx update
+# writes EngineScript's files over both (nginx-misc.sh), and the upgrade then finds the change
+# in place.
+function migrate_nginx_authorization_cache() {
+    local root="${ES_NGINX_ROOT:-/etc/nginx}"
+    local conf="${root}/nginx.conf" maps="${root}/globals/map-cache.conf" line
+    # shellcheck disable=SC2016  # Nginx variables, matched as text
+    local bypass='  fastcgi_cache_bypass $skip_cache;' store='  fastcgi_no_cache $skip_cache $es_no_cache_setcookie;'
+
+    [[ -f "${conf}" && -f "${maps}" ]] || return 0
+    # shellcheck disable=SC2016  # Nginx variables, matched as text
+    if grep -q '^ *fastcgi_cache_bypass .*\$es_http_authorization' "${conf}" \
+        && grep -q '^ *fastcgi_no_cache .*\$es_http_authorization' "${conf}" \
+        && grep -q '^map \$http_authorization \$es_http_authorization ' "${maps}"; then
+        return 0
+    fi
+    if [[ "$(grep -cxF -e "${bypass}" "${conf}")" != "1" || "$(grep -cxF -e "${store}" "${conf}")" != "1" ]]; then
+        echo "Error: the fastcgi_cache_bypass or fastcgi_no_cache line in ${conf} is not EngineScript's own, so nginx.conf and map-cache.conf were left unchanged. Add \$es_http_authorization to both lines and the map from EngineScript's map-cache.conf, or run Update Nginx, which writes EngineScript's files." >&2
+        return 1
+    fi
+
+    echo "Nginx: requests with an Authorization header skip the FastCGI cache..."
+    cp -p "${conf}" "${conf}.pre-authorization" || return 1
+    cp -p "${maps}" "${maps}.pre-authorization" || return 1
+
+    # shellcheck disable=SC2016  # Nginx variables, matched as text
+    if ! grep -q '^map \$http_authorization \$es_http_authorization ' "${maps}"; then
+        # Below the $es_no_cache_setcookie map, as in the current map-cache.conf; at the end when
+        # the file does not have that map
+        # shellcheck disable=SC2016  # Nginx variables, matched as text
+        line="$(awk '/^map \$upstream_http_set_cookie \$es_no_cache_setcookie / { inside = 1 } inside && /^}/ { print NR; exit }' "${maps}")"
+        {
+            if [[ -n "${line}" ]]; then
+                head -n "${line}" "${maps}.pre-authorization"
+            else
+                cat "${maps}.pre-authorization"
+            fi
+            cat << 'MAP'
+
+# Requests with an Authorization header skip the FastCGI cache and are never stored
+# Used by fastcgi_cache_bypass and fastcgi_no_cache (nginx.conf). API tools and custom code can
+# use the header to choose what a response shows, so a cached copy could reach someone else.
+# Any value counts, also "0"; an empty header does not.
+map $http_authorization $es_http_authorization {
+  default                                 1;
+  ""                                      0;
+}
+MAP
+            if [[ -n "${line}" ]]; then
+                tail -n "+$((line + 1))" "${maps}.pre-authorization"
+            fi
+        } > "${maps}"
+    fi
+
+    # Written into the file itself, which keeps its owner and mode
+    awk -v bypass="${bypass}" -v store="${store}" '
+        $0 == bypass { sub(/;$/, " $es_http_authorization;") }
+        $0 == store { sub(/;$/, " $es_http_authorization;") }
+        { print }
+    ' "${conf}.pre-authorization" > "${conf}"
+
+    if ! nginx -t > /dev/null 2>&1; then
+        mv -f "${conf}.pre-authorization" "${conf}"
+        mv -f "${maps}.pre-authorization" "${maps}"
+        echo "Error: nginx -t failed, so nginx.conf and map-cache.conf were put back: responses to requests with an Authorization header can still be cached. The next EngineScript update tries again." >&2
+        return 1
+    fi
+    rm -f "${conf}.pre-authorization" "${maps}.pre-authorization"
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}
+
+
+# ----------------------------------------------------------------
 # Install PHP's SOAP extension on existing installs
 #
 # SOAP is in the standard PHP package list since 2026-11-27 (get_php_packages_array): shipping

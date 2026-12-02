@@ -213,6 +213,93 @@ unset -f nginx systemctl
 rm -f "${FEED_CONF}"
 check "a server without the file is fine" "$(run_feed_upgrade)" "0:2"
 
+echo "migrate_nginx_authorization_cache"
+AUTH_ROOT="${WORK}/auth"
+AUTH_CONF="${AUTH_ROOT}/nginx.conf"
+AUTH_MAPS="${AUTH_ROOT}/globals/map-cache.conf"
+mkdir -p "${AUTH_ROOT}/globals"
+# The two files as the previous version installed them: the current ones without the change
+old_auth_files() {
+  # shellcheck disable=SC2016  # an Nginx variable, as text
+  sed 's/ \$es_http_authorization;$/;/' "${REPO_ROOT}/config/etc/nginx/nginx.conf" > "${AUTH_CONF}"
+  awk '
+    /^# Requests with an Authorization header skip the FastCGI cache/ { skip = 1; held = ""; next }
+    skip && /^}/ { skip = 0; next }
+    skip { next }
+    held != "" { print held; held = "" }
+    /^$/ { held = " "; next }
+    { print }
+    END { if (held != "") print "" }
+  ' "${REPO_ROOT}/config/etc/nginx/globals/map-cache.conf" | sed 's/^ $//' > "${AUTH_MAPS}"
+}
+# "<exit status>:<reloads so far>". The reloads are counted in a file, since a check runs this
+# in a subshell.
+AUTH_RELOADS="${WORK}/auth-reloads"
+: > "${AUTH_RELOADS}"
+run_auth_upgrade() {
+  local status=0
+  ES_NGINX_ROOT="${AUTH_ROOT}" migrate_nginx_authorization_cache > /dev/null 2>&1 || status=$?
+  echo "${status}:$(wc -l < "${AUTH_RELOADS}" | tr -d ' ')"
+}
+same_as() { if cmp -s "$1" "$2"; then echo same; else echo different; fi; }
+auth_files() { find "${AUTH_ROOT}" -type f | wc -l | tr -d ' '; }
+NGINX_T=0
+NGINX_ACTIVE=0
+nginx() { return "${NGINX_T}"; }
+systemctl() {
+  case "$1" in
+    reload) echo reload >> "${AUTH_RELOADS}" ;;
+    is-active) return "${NGINX_ACTIVE}" ;;
+    *) ;;
+  esac
+  return 0
+}
+old_auth_files
+check "the old files have no Authorization rule" "$(cat "${AUTH_CONF}" "${AUTH_MAPS}" | grep -c 'es_http_authorization' || true)" "0"
+# shellcheck disable=SC2016  # an Nginx variable, as text
+check "the current files have it in the map and in both cache lines" \
+  "$(grep -c 'es_http_authorization' "${REPO_ROOT}/config/etc/nginx/globals/map-cache.conf"):$(grep -cE '^  fastcgi_(cache_bypass|no_cache) .*\$es_http_authorization;$' "${REPO_ROOT}/config/etc/nginx/nginx.conf")" "1:2"
+check "the upgrade succeeds and reloads Nginx once" "$(run_auth_upgrade)" "0:1"
+check "nginx.conf now matches the current file" "$(same_as "${AUTH_CONF}" "${REPO_ROOT}/config/etc/nginx/nginx.conf")" "same"
+check "map-cache.conf now matches the current file" "$(same_as "${AUTH_MAPS}" "${REPO_ROOT}/config/etc/nginx/globals/map-cache.conf")" "same"
+check "no backup files are left" "$(auth_files)" "2"
+check "running it again changes nothing" "$(run_auth_upgrade):$(same_as "${AUTH_CONF}" "${REPO_ROOT}/config/etc/nginx/nginx.conf")" "0:1:same"
+
+old_auth_files
+cp "${AUTH_CONF}" "${WORK}/auth-conf.before"
+cp "${AUTH_MAPS}" "${WORK}/auth-maps.before"
+# shellcheck disable=SC2016  # an Nginx variable, as text
+sed -i 's/^  fastcgi_cache_bypass \$skip_cache;$/  fastcgi_cache_bypass $skip_cache $my_rule;/' "${AUTH_CONF}"
+cp "${AUTH_CONF}" "${WORK}/auth-conf.custom"
+check "a cache line the owner changed is reported, and Nginx is not reloaded" "$(run_auth_upgrade)" "1:1"
+check "and both files stay as they were" "$(same_as "${AUTH_CONF}" "${WORK}/auth-conf.custom"):$(same_as "${AUTH_MAPS}" "${WORK}/auth-maps.before"):$(auth_files)" "same:same:2"
+
+cp "${WORK}/auth-conf.before" "${AUTH_CONF}"
+NGINX_T=1
+check "a failed nginx -t is reported, and does not reload Nginx" "$(run_auth_upgrade)" "1:1"
+check "and puts both files back" "$(same_as "${AUTH_CONF}" "${WORK}/auth-conf.before"):$(same_as "${AUTH_MAPS}" "${WORK}/auth-maps.before"):$(auth_files)" "same:same:2"
+NGINX_T=0
+
+grep -v 'es_no_cache_setcookie {' "${WORK}/auth-maps.before" | sed '/^# Responses that set WooCommerce/,/^}/d' > "${AUTH_MAPS}"
+# shellcheck disable=SC2016  # Nginx variables, as text
+check "a map-cache.conf without the Set-Cookie map gets the map at its end" \
+  "$(run_auth_upgrade):$(tail -n 4 "${AUTH_MAPS}" | head -n 1)" '0:2:map $http_authorization $es_http_authorization {'
+
+old_auth_files
+ES_NGINX_ROOT="${AUTH_ROOT}" migrate_nginx_authorization_cache > /dev/null
+cp "${WORK}/auth-conf.before" "${AUTH_CONF}"
+# shellcheck disable=SC2016  # an Nginx variable, as text
+check "a server that has the map but not the cache lines gets only the lines" \
+  "$(run_auth_upgrade):$(grep -c '^map \$http_authorization' "${AUTH_MAPS}"):$(same_as "${AUTH_CONF}" "${REPO_ROOT}/config/etc/nginx/nginx.conf")" "0:4:1:same"
+
+old_auth_files
+NGINX_ACTIVE=1
+check "a stopped Nginx is not reloaded" "$(run_auth_upgrade):$(same_as "${AUTH_CONF}" "${REPO_ROOT}/config/etc/nginx/nginx.conf")" "0:4:same"
+NGINX_ACTIVE=0
+unset -f nginx systemctl
+rm -rf "${AUTH_ROOT}"
+check "a server without the files is fine, and gets none" "$(run_auth_upgrade):$([[ -e "${AUTH_ROOT}" ]] && echo created || echo absent)" "0:4:absent"
+
 # The "if" in php-fpm.conf must run wherever it is included: "break", "last", and "return" end
 # the rewrite rules of their location
 early_rewrites() {

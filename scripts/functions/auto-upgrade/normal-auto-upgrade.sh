@@ -70,6 +70,8 @@ ONE_TIME_UPGRADES=(
   ensure_php_soap
   # Nginx: cached feeds and sitemaps never hand one visitor's cookie to another (security)
   migrate_nginx_feed_cookies
+  # Nginx: responses to requests with an Authorization header are never cached (security)
+  migrate_nginx_authorization_cache
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then
