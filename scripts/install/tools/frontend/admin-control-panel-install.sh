@@ -73,6 +73,10 @@ build_control_panel() {
 
 install_beside "${CONTROL_PANEL_DIR}" "The Admin Control Panel" build_control_panel || exit 1
 
+# This panel reaches Redis through its socket, so the running Redis can now take redis.conf's
+# port: port 0 turns TCP off on servers that the one-time upgrade moved (migrate_redis_tcp_off)
+apply_redis_port_setting
+
 # Set permissions for the EngineScript frontend
 set_enginescript_frontend_permissions
 

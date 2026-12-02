@@ -67,6 +67,12 @@ final class SystemCommand
         'redis-server' => 'redis-server.service',
     ];
 
+    /**
+     * Redis's Unix socket (unixsocket in /etc/redis/redis.conf). Redis listens on no TCP port;
+     * www-data reaches the socket through the redis group.
+     */
+    private const string REDIS_SOCKET = '/run/redis/redis-server.sock';
+
     private static ?CommandRunner $runner = null;
 
     /**
@@ -223,7 +229,7 @@ final class SystemCommand
      */
     public static function flushRedis(): string|false
     {
-        return self::execProc(['redis-cli', 'FLUSHALL']);
+        return self::execProc(['redis-cli', '-s', self::REDIS_SOCKET, 'FLUSHALL']);
     }
 
     /**
@@ -232,7 +238,7 @@ final class SystemCommand
      */
     public static function getRedisMemoryInfo(): string|false
     {
-        return self::execProc(['redis-cli', 'INFO', 'memory']);
+        return self::execProc(['redis-cli', '-s', self::REDIS_SOCKET, 'INFO', 'memory']);
     }
 
     /**

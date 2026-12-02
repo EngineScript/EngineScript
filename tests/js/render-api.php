@@ -34,8 +34,8 @@ $running = [
     'nginx -v' => 'nginx version: nginx/1.29.3',
     'mariadb --version' => 'mariadb from 12.3.4-MariaDB, client 15.2 for debian-linux-gnu (x86_64)',
     'redis-server --version' => 'Redis server v=8.2.3 sha=00000000:0 malloc=jemalloc-5.3.0 bits=64 build=1',
-    'redis-cli INFO memory' => "used_memory:1031336\r\nused_memory_human:1007.16K\r\n",
-    'redis-cli FLUSHALL' => 'OK',
+    'redis-cli -s /run/redis/redis-server.sock INFO memory' => "used_memory:1031336\r\nused_memory_human:1007.16K\r\n",
+    'redis-cli -s /run/redis/redis-server.sock FLUSHALL' => 'OK',
     'uname -r' => '6.8.0-40-generic',
     'ip route get 8.8.8.8' => '8.8.8.8 via 10.0.0.1 dev eth0 src 10.0.0.5 uid 0',
 ];
@@ -151,7 +151,7 @@ $out['failures'] = [
     'rate-limited' => esCapture(static fn() => $responder->rateLimited()),
     'no-session' => esCapture(static fn() => $responder->error('Session storage unavailable', 503)),
     'not-found' => esRoute('GET', '/no/such/route', $running),
-    'POST /api/cache/clear redis' => esRoute('POST', '/cache/clear', ['redis-cli FLUSHALL' => false], query: ['type' => 'redis']),
+    'POST /api/cache/clear redis' => esRoute('POST', '/cache/clear', ['redis-cli -s /run/redis/redis-server.sock FLUSHALL' => false], query: ['type' => 'redis']),
 ];
 
 echo json_encode($out, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);

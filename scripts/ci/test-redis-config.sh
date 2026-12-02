@@ -6,7 +6,9 @@
 # site uses, and double "databases" in redis.conf when every number is taken;
 # migrate_redis_databases must raise older servers to 128 databases and move sites that share
 # a number; migrate_redis_lazy_user_flush must add lazyfree-lazy-user-flush to older servers'
-# redis.conf and apply it to the running Redis. Sites are wp-config.php copies of EngineScript's
+# redis.conf and apply it to the running Redis; migrate_redis_tcp_off must set port 0 in older
+# servers' redis.conf, and apply_redis_port_setting apply it to the running Redis without a
+# restart; clear_redis_cache must use the socket. Sites are wp-config.php copies of EngineScript's
 # template in a temporary sites directory; restart_service and redis-cli are replaced with
 # stand-ins that record what they were asked to do.
 
@@ -19,7 +21,8 @@ export ES_REDIS_CONF="${WORK}/redis.conf"
 export ES_SITES_ROOT="${WORK}/sites"
 TEMPLATE="${REPO_ROOT}/config/var/www/wordpress/wp-config.php"
 
-# redis-cli stand-in: records its arguments, answers OK unless REDIS_DOWN is set
+# redis-cli stand-in: records its arguments, answers OK unless REDIS_DOWN is set. CONFIG GET port
+# answers REDIS_LIVE_PORT; CONFIG SET port fails when REDIS_PORT_SET_FAILS is set.
 mkdir -p "${WORK}/bin"
 export REDIS_CLI_LOG="${WORK}/redis-cli.log"
 # --scan prints the keys listed in REDIS_SCAN_KEYS that match its --pattern (a glob)
@@ -36,6 +39,14 @@ if [[ " $* " == *" --scan "* ]]; then
     # shellcheck disable=SC2053 # the pattern is a glob on purpose
     [[ "${key}" == ${pattern} ]] && echo "${key}"
   done < "${REDIS_SCAN_KEYS}"
+  exit 0
+fi
+if [[ " $* " == *" CONFIG GET port "* ]]; then
+  printf 'port\n%s\n' "${REDIS_LIVE_PORT:-6379}"
+  exit 0
+fi
+if [[ " $* " == *" CONFIG SET port "* && -n "${REDIS_PORT_SET_FAILS:-}" ]]; then
+  echo "ERR CONFIG SET failed"
   exit 0
 fi
 echo "OK"
@@ -246,6 +257,41 @@ else
 fi
 : > "${REDIS_SCAN_KEYS}"
 
+echo "No TCP: port 0"
+check "the template sets port 0" "$(grep -c '^port 0$' "${REPO_ROOT}/config/etc/redis/redis.conf")" "1"
+check "the template keeps the socket" "$(grep -c '^unixsocket /run/redis/redis-server.sock$' "${REPO_ROOT}/config/etc/redis/redis.conf")" "1"
+# An older server's redis.conf: the template with TCP on
+reset_server 128
+sed -i 's/^port 0$/port 6379/' "${ES_REDIS_CONF}"
+cp "${ES_REDIS_CONF}" "${WORK}/redis.conf.before"
+migrate_redis_tcp_off > /dev/null
+check "the update sets port 0" "$(grep -c '^port 0$' "${ES_REDIS_CONF}")" "1"
+check "it changes only the port line" "$(diff "${WORK}/redis.conf.before" "${ES_REDIS_CONF}" | grep -c '^[<>]')" "2"
+check "no Redis restart" "${RESTARTS}" "0"
+check "running it again prints nothing" "$(migrate_redis_tcp_off)" ""
+sed -i '/^port /d' "${ES_REDIS_CONF}"
+migrate_redis_tcp_off > /dev/null
+check "a redis.conf without a port line gets port 0" "$(grep -c '^port 0$' "${ES_REDIS_CONF}")" "1"
+
+echo "Port applied to the running Redis"
+: > "${REDIS_CLI_LOG}"
+REDIS_LIVE_PORT=6379 apply_redis_port_setting > /dev/null
+check "Redis on 6379 is set to port 0 through the socket, without a restart" \
+  "$(grep -c '^-s /run/redis/redis-server.sock CONFIG SET port 0$' "${REDIS_CLI_LOG}") ${RESTARTS}" "1 0"
+: > "${REDIS_CLI_LOG}"
+REDIS_LIVE_PORT=0 apply_redis_port_setting > /dev/null
+check "Redis already on port 0 is left alone" "$(grep -c 'CONFIG SET' "${REDIS_CLI_LOG}")" "0"
+: > "${REDIS_CLI_LOG}"
+REDIS_DOWN=1 apply_redis_port_setting > /dev/null
+check "Redis not running: nothing is set, no error" "$?:$(grep -c 'CONFIG SET' "${REDIS_CLI_LOG}")" "0:0"
+check "a refused change says it applies at the next start" \
+  "$(REDIS_LIVE_PORT=6379 REDIS_PORT_SET_FAILS=1 apply_redis_port_setting 2>&1 > /dev/null | grep -c 'applies when Redis next starts')" "1"
+
+echo "clear_redis_cache"
+: > "${REDIS_CLI_LOG}"
+clear_redis_cache > /dev/null
+check "flushes through the socket" "$(cat "${REDIS_CLI_LOG}")" "-s /run/redis/redis-server.sock FLUSHALL ASYNC"
+
 echo "Update without Redis"
 reset_server 128
 rm -f "${ES_REDIS_CONF}"
@@ -258,6 +304,11 @@ if migrate_redis_lazy_user_flush > /dev/null; then
   pass "no redis.conf: lazy flush step does nothing"
 else
   fail "migrate_redis_lazy_user_flush failed without redis.conf"
+fi
+if migrate_redis_tcp_off > /dev/null && apply_redis_port_setting > /dev/null; then
+  pass "no redis.conf: the port steps do nothing"
+else
+  fail "migrate_redis_tcp_off or apply_redis_port_setting failed without redis.conf"
 fi
 
 echo ""

@@ -447,12 +447,35 @@ function clear_opcache() {
 
 
 # ----------------------------------------------------------------
-# Clear Redis object cache
+# Clear Redis object cache (through the socket: Redis listens on no TCP port)
 function clear_redis_cache() {
     echo "Clearing Redis object cache"
-    redis-cli FLUSHALL ASYNC || {
+    redis-cli -s /run/redis/redis-server.sock FLUSHALL ASYNC || {
         echo "Error: Failed to clear Redis cache."
     }
+}
+
+
+# ----------------------------------------------------------------
+# Apply redis.conf's port to the running Redis without a restart (Redis 7 and later change it
+# live). A restart would empty every site's object cache, and Redis Object Cache shows an error
+# page while Redis is down. The control panel's installer runs it once the panel that reaches
+# Redis through the socket is in place, so port 0 (TCP off) never leaves the old panel without
+# Redis.
+function apply_redis_port_setting() {
+    local redis_conf="${ES_REDIS_CONF:-/etc/redis/redis.conf}" sock=/run/redis/redis-server.sock port live
+
+    [[ -f "${redis_conf}" ]] || return 0
+    port="$(awk '$1 == "port" {print $2; exit}' "${redis_conf}")"
+    [[ "${port}" =~ ^[0-9]+$ ]] || return 0
+    # Empty when Redis is not running: it then reads the file when it starts
+    live="$(redis-cli -s "${sock}" CONFIG GET port 2> /dev/null | sed -n 2p)" || live=""
+    [[ -n "${live}" && "${live}" != "${port}" ]] || return 0
+    if [[ "$(redis-cli -s "${sock}" CONFIG SET port "${port}" 2> /dev/null)" == "OK" ]]; then
+        echo "Redis: now on port ${port} (0 means no TCP, the socket only), without a restart."
+    else
+        echo "Warning: Redis did not take port ${port} without a restart; it applies when Redis next starts." >&2
+    fi
 }
 
 

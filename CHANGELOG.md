@@ -6,6 +6,10 @@ Changes are organized by date, with the most recent changes listed first.
 
 ## 2026-12-01
 
+### 🔒 SECURITY
+
+- **Redis no longer listens on a network port:** Redis accepted connections on `127.0.0.1:6379` with no password, so any program on the server, under any user, could read or empty every site's object cache. WordPress has always reached Redis through its socket, and now the control panel's Redis status and clear button and EngineScript's cache-clearing step do too, so Redis listens on no TCP port (`port 0`). Only root and the web server's user (`www-data`) can open the socket. The next EngineScript update changes existing servers without restarting Redis, so every site's cache stays warm and no site shows the Redis Object Cache error page. If you connected something else to Redis over TCP, point it at `/run/redis/redis-server.sock`.
+
 ### ✨ NEW
 
 - **Current Notices in the README:** the [README](README.md) now lists important messages for server owners below Minimum Requirements. ACTION means you need to do something, WARNING means something to know soon, and AVAILABLE means a new version you can try before it becomes the default. Each notice ends after 60 days.
