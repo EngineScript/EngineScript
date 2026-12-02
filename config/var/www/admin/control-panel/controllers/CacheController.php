@@ -34,6 +34,22 @@ final class CacheController extends BaseController
     private const array VALID_CACHE_TYPES = ['redis', 'fastcgi', 'opcache'];
 
     /**
+     * Directory checked before the FastCGI cache is read or cleared, SystemCommand::FASTCGI_CACHE_PATH
+     * unless a test chose another. The commands themselves always use the constant.
+     */
+    private static string $fastCgiDirectory = SystemCommand::FASTCGI_CACHE_PATH;
+
+    /**
+     * Check another directory, or SystemCommand::FASTCGI_CACHE_PATH again for null; for tests
+     *
+     * @psalm-api
+     */
+    public static function useFastCgiDirectory(?string $path): void
+    {
+        self::$fastCgiDirectory = $path ?? SystemCommand::FASTCGI_CACHE_PATH;
+    }
+
+    /**
      * Clear specified caches
      *
      * Clears one or more cache types named by the 'type' query parameter, or by
@@ -193,14 +209,14 @@ final class CacheController extends BaseController
      */
     private function clearFastCgiCache(): array
     {
-        if (!file_exists(SystemCommand::FASTCGI_CACHE_PATH)) {
+        if (!file_exists(self::$fastCgiDirectory)) {
             return [
                 'success' => true,
                 'message' => 'FastCGI cache directory does not exist (nothing to clear)',
             ];
         }
 
-        if (!is_dir(SystemCommand::FASTCGI_CACHE_PATH)) {
+        if (!is_dir(self::$fastCgiDirectory)) {
             return [
                 'success' => false,
                 'message' => 'FastCGI cache path exists but is not a directory',
@@ -323,7 +339,7 @@ final class CacheController extends BaseController
      */
     private function getFastCgiStatus(): array
     {
-        if (!is_dir(SystemCommand::FASTCGI_CACHE_PATH)) {
+        if (!is_dir(self::$fastCgiDirectory)) {
             return [
                 'available' => false,
                 'reason' => 'FastCGI cache directory not found',
