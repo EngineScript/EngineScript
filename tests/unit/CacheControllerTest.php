@@ -48,7 +48,7 @@ final class CacheControllerTest extends EsTestCase
 
     public function testRedisIsFlushedAndTheClearIsLogged(): void
     {
-        $this->runner->answers = ['redis-cli FLUSHALL' => 'OK'];
+        $this->runner->answers = ['redis-cli -s /run/redis/redis-server.sock FLUSHALL' => 'OK'];
         $result = $this->clear(['type' => 'redis']);
 
         self::assertSame(200, $result['status']);
@@ -62,7 +62,7 @@ final class CacheControllerTest extends EsTestCase
     public function testAFailedFlushIsReportedAndNotLogged(): void
     {
         foreach ([false, 'ERR unknown command', ''] as $output) {
-            $this->runner->answers = ['redis-cli FLUSHALL' => $output];
+            $this->runner->answers = ['redis-cli -s /run/redis/redis-server.sock FLUSHALL' => $output];
             $result = $this->clear(['type' => 'redis']);
             self::assertFalse($result['json']['success'], var_export($output, true));
             self::assertSame(['success' => false, 'message' => 'Failed to clear Redis cache'], $result['json']['results']['redis']);
@@ -73,7 +73,7 @@ final class CacheControllerTest extends EsTestCase
 
     public function testTypesComeFromTheJsonBodyWhenTheQueryHasNone(): void
     {
-        $this->runner->answers = ['redis-cli FLUSHALL' => 'OK'];
+        $this->runner->answers = ['redis-cli -s /run/redis/redis-server.sock FLUSHALL' => 'OK'];
 
         self::assertSame(['redis'], $this->clear([], '{"types":["redis", 7, "REDIS"]}')['json']['cleared']);
         self::assertSame(['redis'], $this->clear([], '{"type":" Redis ,"}')['json']['cleared']);
@@ -82,14 +82,14 @@ final class CacheControllerTest extends EsTestCase
 
     public function testNamesIgnoreCaseAndSurroundingSpacesAndRepeats(): void
     {
-        $this->runner->answers = ['redis-cli FLUSHALL' => 'OK'];
+        $this->runner->answers = ['redis-cli -s /run/redis/redis-server.sock FLUSHALL' => 'OK'];
 
         self::assertSame(['redis'], $this->clear(['type' => " REDIS ,redis\n"])['json']['cleared']);
     }
 
     public function testUnknownTypesAreIgnoredWithAWarning(): void
     {
-        $this->runner->answers = ['redis-cli FLUSHALL' => 'OK'];
+        $this->runner->answers = ['redis-cli -s /run/redis/redis-server.sock FLUSHALL' => 'OK'];
         $result = $this->clear(['type' => 'redis,Foo,../x,foo']);
 
         self::assertSame(['redis'], $result['json']['cleared']);
@@ -250,7 +250,7 @@ final class CacheControllerTest extends EsTestCase
 
     public function testStatusReadsRedisMemory(): void
     {
-        $this->runner->answers = ['redis-cli INFO memory' => "# Memory\r\nused_memory:1031336\r\nused_memory_human:1007.16K\r\nused_memory_rss:9000\r\n"];
+        $this->runner->answers = ['redis-cli -s /run/redis/redis-server.sock INFO memory' => "# Memory\r\nused_memory:1031336\r\nused_memory_human:1007.16K\r\nused_memory_rss:9000\r\n"];
         $result = $this->respond(fn() => $this->controller(CacheController::class)->getStatus());
 
         self::assertSame(200, $result['status']);
@@ -262,7 +262,7 @@ final class CacheControllerTest extends EsTestCase
         $result = $this->respond(fn() => $this->controller(CacheController::class)->getStatus());
         self::assertSame(['available' => false, 'reason' => 'Unable to connect to Redis'], $result['json']['redis']);
 
-        $this->runner->answers = ['redis-cli INFO memory' => '# Memory'];
+        $this->runner->answers = ['redis-cli -s /run/redis/redis-server.sock INFO memory' => '# Memory'];
         $result = $this->respond(fn() => $this->controller(CacheController::class)->getStatus());
         self::assertSame(['available' => true, 'used_memory' => null, 'used_memory_human' => null], $result['json']['redis']);
     }
