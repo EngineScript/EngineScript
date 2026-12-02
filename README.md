@@ -222,7 +222,7 @@ EngineScript includes a web-based admin control panel at `https://admin.yourdoma
 |PLUGIN: WP Crontrol *(optional)*||<https://wordpress.org/plugins/wp-crontrol/>|
 |PLUGIN: WP Mail SMTP *(optional)*||<https://wordpress.org/plugins/wp-mail-smtp/>|
 |PLUGIN: WP OPcache *(recommended)*||<https://wordpress.org/plugins/flush-opcache/>|
-|WP-CLI||<https://github.com/wp-cli/wp-cli>|
+|WP-CLI|3.0.1|<https://github.com/wp-cli/wp-cli>|
 |WP-CLI: doctor-command||<https://github.com/wp-cli/doctor-command>|
 |WP-CLI: WP Launch Check||<https://github.com/pantheon-systems/wp_launch_check>|
 |**Security**|||

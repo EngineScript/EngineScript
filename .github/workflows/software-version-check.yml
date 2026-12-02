@@ -381,6 +381,16 @@ jobs:
             lookup_failed "TinyFileManager"
           fi
 
+          # WP-CLI: the newest release (tag v3.0.1); servers install exactly WP_CLI_VER, with its
+          # signature checked (install_wp_cli_release)
+          github_api object "repos/wp-cli/wp-cli/releases/latest"
+          LATEST_WP_CLI=$(echo "$GITHUB_ANSWER" | jq -r '.tag_name // empty' | sed 's/^v//')
+          if [[ "$LATEST_WP_CLI" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+            check_version "WP_CLI_VER" "$LATEST_WP_CLI"
+          else
+            lookup_failed "WP-CLI"
+          fi
+
           # PHP builds from the Sury repository, one per supported PHP version (PHP_TESTED_BUILDS).
           # Servers with AUTO_UPDATE_PHP=1 install a PHP patch release only when Sury offers exactly
           # the build recorded here, after this PR's tests have passed. Sury builds the same release
@@ -437,6 +447,7 @@ jobs:
             -e "s#^(\\|PLUGIN: EngineScript Site Optimizer[^|]*\\|)[^|]*#\1$(get_current_version ES_SO_PLUGIN_VER)#" \
             -e "s#^(\\|Font Awesome[^|]*\\|)[^|]*#\1$(get_current_version FONTAWESOME_VER)#" \
             -e "s#^(\\|TinyFileManager[^|]*\\|)[^|]*#\1$(get_current_version TINYFILEMANAGER_VER)#" \
+            -e "s#^(\\|WP-CLI\\|)[^|]*#\1$(get_current_version WP_CLI_VER)#" \
             README.md
           if ! git diff --quiet -- README.md && [[ "$SOFTWARE_VERSIONS_CHANGED" != true ]]; then
             SOFTWARE_VERSIONS_CHANGED=true
