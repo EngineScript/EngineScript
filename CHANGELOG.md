@@ -21,6 +21,7 @@ Changes are organized by date, with the most recent changes listed first.
 - **A failed move to a new MariaDB series no longer leaves its repository behind:** after a failed Update MariaDB, the repository of the new series could stay in place, and a later `apt upgrade` would have moved the server to that series. Update MariaDB now puts the previous repository back.
 - **Adding PHP's SOAP and igbinary extensions keeps your PHP configuration:** when an EngineScript update adds one of them to an existing server, apt can update the rest of PHP too. If that update also changed one of PHP's configuration files, apt could stop to ask which version to keep, with nobody there to answer. It now keeps the installed files.
 - **Notes about new PHP versions and MariaDB series no longer get lost:** without a Pushbullet token, these one-time notes were never sent but were still marked as sent. They are now marked as sent only after they were, so servers that add a token later get them too.
+- **The control panel's logs are rotated:** `enginescript-api.log` and `enginescript-api-security.log` in `/var/log/EngineScript` were never rotated, so they could grow without limit. They are now rotated monthly, or at the daily logrotate run once one passes 10 MB, and six compressed copies are kept. The control panel writes to the new file straight away, with no restart. Existing servers get the rule with their next EngineScript update.
 
 ## 2026-11-30
 
