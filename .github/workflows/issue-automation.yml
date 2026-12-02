@@ -29,39 +29,20 @@ jobs:
           configuration-path: .github/labeler.yml
           sync-labels: false
 
-  issue-guidance-and-summary:
+  issue-guidance:
     if: github.event_name == 'issues' && github.event.action == 'opened'
     runs-on: ubuntu-latest
     permissions:
       issues: write
-      models: read
     steps:
-      - name: Run AI inference
-        id: inference
-        uses: actions/ai-inference@a7805884c80886efc241e94a5351df715968a0ad  # v2.1.1
-        env:
-          ISSUE_TITLE: ${{ github.event.issue.title }}
-          ISSUE_BODY: ${{ github.event.issue.body }}
-        with:
-          prompt: |
-            Summarize the following GitHub issue in one paragraph:
-            Title: ${{ env.ISSUE_TITLE }}
-            Body: ${{ env.ISSUE_BODY }}
-
       - name: Upsert guidance comment
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
-        env:
-          AI_SUMMARY: ${{ steps.inference.outputs.response }}
         with:
           script: |
             const marker = '<!-- enginescript-issue-assistant-comment -->';
-            const aiSummary = (process.env.AI_SUMMARY || '').trim() || 'Summary unavailable for this issue content.';
 
             const body = `${marker}
             Thanks for opening an issue in EngineScript! 🚀
-
-            ### Quick AI Summary
-            ${aiSummary}
 
             To help us better understand your issue, please run the following command on your server:
             \`\`\`bash
