@@ -72,6 +72,8 @@ ONE_TIME_UPGRADES=(
   ensure_php_soap
   # Nginx: cached feeds and sitemaps never hand one visitor's cookie to another (security)
   migrate_nginx_feed_cookies
+  # Nginx: post-quantum key exchange preferred, and logged (X25519MLKEM768)
+  migrate_nginx_pq_preference
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then

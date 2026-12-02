@@ -68,6 +68,7 @@ jobs:
           - config-review
           - debug-pause
           - install-state
+          - key-exchange
           - nginx-unsafe-files
           - one-time-upgrades
           - php-package-lists

@@ -4,6 +4,16 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-02
+
+### 🔒 SECURITY
+
+- **Post-quantum key exchange is preferred more often:** Nginx already offered X25519MLKEM768, the hybrid post-quantum key exchange that protects recorded traffic from being decrypted later by a quantum computer. But a client that sent a classical key share first stayed on classical key exchange. Nginx now asks such a client for the post-quantum key share instead, which costs that client one extra round trip. Cloudflare, which scans your server about once a day with its Automatic key exchange (on by default, on every plan), and current browsers send the post-quantum key share first, so they see no difference. The same key exchanges are offered as before. Existing servers get the change with their next EngineScript update.
+
+### ✨ NEW
+
+- **`es.debug` shows the key exchange:** a new Post-Quantum Key Exchange section tests what your server negotiates, and counts which key exchange Cloudflare used for recent requests to the admin site. Nginx's access log format now records each request's key exchange at the end of the line.
+
 ## 2026-12-01
 
 ### 🔒 SECURITY

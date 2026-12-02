@@ -932,6 +932,50 @@ function for_each_site() {
 
 
 # ----------------------------------------------------------------
+# Post-quantum key exchange (es.debug)
+#
+# Print how many requests in Nginx access logs (the "main" format, which ends with
+# "$http_cf_ray $ssl_protocol $ssl_cipher $ssl_curve") reached this server over each key exchange,
+# counting only requests that carry Cloudflare's CF-Ray header: "<count> <key exchange>", most
+# used first. Lines from before $ssl_curve was logged are left out.
+# Usage: key_exchange_counts <access log>...
+function key_exchange_counts() {
+    local file
+    for file in "$@"; do
+        [[ -r "${file}" ]] && tail -n 2000 "${file}"
+    done | awk '
+        NF >= 4 && $(NF - 2) ~ /^TLSv1\.[23]$/ && $(NF - 3) != "" && $(NF - 3) != "-" && $(NF - 3) !~ /"$/ && $NF != "" {
+            count[$NF]++
+        }
+        END { for (k in count) print count[k], k }
+    ' | LC_ALL=C sort -k1,1nr -k2,2
+}
+
+# Print the key exchange this server negotiates with a client that offers <groups> over TLS 1.3
+# (an OpenSSL -groups list; the first group gets the key share), or "failed". Uses the OpenSSL
+# client the Nginx build compiled (OPENSSL_VER), since Ubuntu's own is too old on 24.04.
+# ES_OPENSSL_CLIENT overrides the client for tests.
+# Usage: nginx_key_exchange_probe <server name> <groups>
+function nginx_key_exchange_probe() {
+    local name="$1" groups="$2" client output
+    client="${ES_OPENSSL_CLIENT:-/usr/src/openssl-${OPENSSL_VER:-}/.openssl/bin/openssl}"
+    [[ -x "${client}" ]] || { echo "failed"; return 1; }
+    output="$(echo | timeout 10 "${client}" s_client -connect 127.0.0.1:443 -servername "${name}" -tls1_3 -groups "${groups}" 2>&1)"
+    if [[ "${output}" =~ Negotiated\ TLS1\.3\ group:\ ([A-Za-z0-9_-]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    # A classical key exchange: "Peer Temp Key: X25519, 253 bits" or "ECDH, prime256v1, 256 bits"
+    elif [[ "${output}" =~ Peer\ Temp\ Key:\ ECDH,\ ([A-Za-z0-9_-]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    elif [[ "${output}" =~ Peer\ Temp\ Key:\ ([A-Za-z0-9_-]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    else
+        echo "failed"
+        return 1
+    fi
+}
+
+
+# ----------------------------------------------------------------
 # Install or update EngineScript's own plugins (Site Exporter and Site Optimizer, at the versions
 # in enginescript-variables.txt) in one or more sites, when INSTALL_ENGINESCRIPT_PLUGINS=1. Each
 # zip is downloaded and checked once. It is extracted beside the plugin's folder, which is then
