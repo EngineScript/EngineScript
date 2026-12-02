@@ -15,12 +15,12 @@ final class CacheAndFilesTest extends IntegrationTestCase
 
     public function testRedisIsReallyFlushed(): void
     {
-        self::shell('redis-cli SET es-integration-key 1');
-        self::assertSame('1', self::shell('redis-cli EXISTS es-integration-key'));
+        self::shell('redis-cli -s /run/redis/redis-server.sock SET es-integration-key 1');
+        self::assertSame('1', self::shell('redis-cli -s /run/redis/redis-server.sock EXISTS es-integration-key'));
 
         $lines = $this->logWhile(fn() => self::assertTrue($this->clear('redis')['json']['results']['redis']['success']));
 
-        self::assertSame('0', self::shell('redis-cli EXISTS es-integration-key'));
+        self::assertSame('0', self::shell('redis-cli -s /run/redis/redis-server.sock EXISTS es-integration-key'));
         self::assertStringContainsString('Cache cleared - Redis cache flushed successfully', implode("\n", $lines));
     }
 

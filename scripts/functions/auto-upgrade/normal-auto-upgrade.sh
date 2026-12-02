@@ -38,6 +38,8 @@ ONE_TIME_UPGRADES=(
   migrate_redis_databases
   # Redis: cache flushes free memory in the background
   migrate_redis_lazy_user_flush
+  # Redis: no TCP port; the socket only (security; the panel's installer applies it live)
+  migrate_redis_tcp_off
   # Kernel Samepage Merging: nothing on these servers can use it
   disable_ksm
   # Import: the empty folders of the old import format
