@@ -74,6 +74,8 @@ ONE_TIME_UPGRADES=(
   migrate_nginx_feed_cookies
   # Install options: PHP's and MariaDB's patch releases come through apt, so their options are gone
   remove_apt_auto_update_options
+  # Nginx: responses to requests with an Authorization header are never cached (security)
+  migrate_nginx_authorization_cache
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then
