@@ -80,10 +80,14 @@ configure_wp_cli_package_fetching() {
 
 configure_wp_cli_package_fetching
 
-# The nightly build until a WP-CLI release keeps WordPress 7's long core paths intact on
-# "wp core download" (see wp-cli-install.sh). The nightly is WP-CLI 3, whose "package update"
-# takes --no-interaction instead of --yes; it runs after "cli update", so on the nightly.
-if ! "${WP_CLI_BIN}" cli update --nightly --allow-root --yes 2>> "${ES_STEP_ERROR_LOG}"; then
+# WP-CLI is pinned to the release in WP_CLI_VER: a server on any other version gets it, with its
+# signature checked (install_wp_cli_release). That includes the nightly builds EngineScript used
+# from 2026-10-29 until WP-CLI 3.0.1, because 2.12.0 cut WordPress 7's long core paths short.
+# A new release reaches servers when EngineScript's version check raises WP_CLI_VER.
+INSTALLED_WP_CLI="$("${WP_CLI_BIN}" cli version --allow-root 2> /dev/null)"
+if [[ "${INSTALLED_WP_CLI}" == "WP-CLI ${WP_CLI_VER}" ]]; then
+    echo "WP-CLI ${WP_CLI_VER} is up to date."
+elif ! install_wp_cli_release "${WP_CLI_BIN}" 2>> "${ES_STEP_ERROR_LOG}"; then
     echo "WP-CLI update failed. See /var/log/EngineScript/install-error-log.log for details." >&2
     exit 1
 fi

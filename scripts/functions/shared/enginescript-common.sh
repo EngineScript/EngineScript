@@ -976,6 +976,52 @@ function nginx_key_exchange_probe() {
 
 
 # ----------------------------------------------------------------
+# Install the WP-CLI release WP_CLI_VER (enginescript-variables.txt), for the install and the daily
+# update. The phar and its signature come from the release on GitHub. The signature must be good
+# for the WP-CLI release team's key, which EngineScript keeps
+# (scripts/install/wp-cli/wp-cli-release-key.asc), and the phar must report that version. Only
+# then does it replace the installed WP-CLI, so a failed download or check leaves it as it was.
+# ES_WP_CLI_KEY overrides the key file for tests.
+# Usage: install_wp_cli_release [<path>]   (default /usr/local/bin/wp)
+function install_wp_cli_release() {
+    local bin="${1:-/usr/local/bin/wp}" version="${WP_CLI_VER:-}"
+    local key="${ES_WP_CLI_KEY:-/usr/local/bin/enginescript/scripts/install/wp-cli/wp-cli-release-key.asc}"
+    local url work reported status=0
+
+    if [[ ! "${version}" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+        echo "Error: WP_CLI_VER (\"${version}\") is not a WP-CLI release version; WP-CLI was not changed." >&2
+        return 1
+    fi
+    url="https://github.com/wp-cli/wp-cli/releases/download/v${version}/wp-cli-${version}.phar"
+    work="$(mktemp -d)" || return 1
+
+    if ! curl -fsSL --proto '=https' --retry 3 -o "${work}/wp-cli.phar" "${url}" \
+        || ! curl -fsSL --proto '=https' --retry 3 -o "${work}/wp-cli.phar.asc" "${url}.asc"; then
+        echo "Error: WP-CLI ${version} could not be downloaded from ${url}; WP-CLI was not changed." >&2
+        status=1
+    # gpgv reads only a binary keyring, made here in the temporary folder
+    elif ! gpg --batch --quiet --homedir "${work}" --dearmor < "${key}" > "${work}/key.gpg" \
+        || ! gpgv --homedir "${work}" --keyring "${work}/key.gpg" "${work}/wp-cli.phar.asc" "${work}/wp-cli.phar" > /dev/null 2>&1; then
+        echo "Error: the signature of WP-CLI ${version} is not good for the WP-CLI release key; WP-CLI was not changed." >&2
+        status=1
+    elif ! reported="$(php "${work}/wp-cli.phar" cli version --allow-root 2> /dev/null)" \
+        || [[ "${reported}" != "WP-CLI ${version}" ]]; then
+        echo "Error: the downloaded WP-CLI reports \"${reported}\", not WP-CLI ${version}; WP-CLI was not changed." >&2
+        status=1
+    # Copied beside the old one first, so the switch is a rename
+    elif ! install -m 755 "${work}/wp-cli.phar" "${bin}.new" || ! mv -f "${bin}.new" "${bin}"; then
+        rm -f "${bin}.new"
+        echo "Error: ${bin} could not be replaced." >&2
+        status=1
+    else
+        echo "WP-CLI ${version} installed (signature checked)."
+    fi
+    rm -rf "${work}"
+    return "${status}"
+}
+
+
+# ----------------------------------------------------------------
 # Install or update EngineScript's own plugins (Site Exporter and Site Optimizer, at the versions
 # in enginescript-variables.txt) in one or more sites, when INSTALL_ENGINESCRIPT_PLUGINS=1. Each
 # zip is downloaded and checked once. It is extracted beside the plugin's folder, which is then

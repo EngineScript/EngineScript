@@ -85,6 +85,7 @@ jobs:
           - redis-config
           - site-archive
           - tuning-plan
+          - wp-cli-release
 
     steps:
       - name: Checkout repository
@@ -97,6 +98,12 @@ jobs:
         run: |
           { command -v zip && command -v unzip && command -v zstd; } > /dev/null \
             || { sudo apt-get update && sudo apt-get install -y zip unzip zstd; }
+
+      - name: Install gpg and PHP
+        if: matrix.test == 'wp-cli-release'
+        run: |
+          { command -v gpg && command -v gpgv && command -v php; } > /dev/null \
+            || { sudo apt-get update && sudo apt-get install -y gnupg gpgv php-cli; }
 
       - name: Run test-${{ matrix.test }}.sh
         env:
