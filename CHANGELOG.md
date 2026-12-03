@@ -9,9 +9,23 @@ Changes are organized by date, with the most recent changes listed first.
 ### 🔒 SECURITY
 
 - **Redis no longer listens on a network port:** Redis accepted connections on `127.0.0.1:6379` with no password, so any program on the server, under any user, could read or empty every site's object cache. WordPress has always reached Redis through its socket, and now the control panel's Redis status and clear button and EngineScript's cache-clearing step do too, so Redis listens on no TCP port (`port 0`). Only root and the web server's user (`www-data`) can open the socket. The next EngineScript update changes existing servers without restarting Redis, so every site's cache stays warm and no site shows the Redis Object Cache error page. If you connected something else to Redis over TCP, point it at `/run/redis/redis-server.sock`.
+- **Responses to requests with an Authorization header are no longer cached:** a plugin, an API tool, or your own code can use this header to choose what a page shows, and the FastCGI cache could then hand that response to other visitors. Requests with the header now skip the cache, and their responses are never stored. WordPress's own logins already avoid this: application passwords work only on the REST API, which always skips the cache. Pages behind a password that your browser asks for (HTTP Basic authentication) are no longer cached on live sites, so they now load like pages for logged-in users; staging sites already skipped the cache. Existing servers get the change with their next EngineScript update. Copies already in the cache stay until they expire; run `es.cache` to clear them now.
+
+### ✨ NEW
+
+- **Current Notices in the README:** the [README](README.md) now lists important messages for server owners below Minimum Requirements. ACTION means you need to do something, WARNING means something to know soon, and AVAILABLE means a new version you can try before it becomes the default. Each notice ends after 60 days.
+
+### 🔄 CHANGED
+
+- **PHP and MariaDB patch releases come through apt again:** they are no longer installed automatically, security fixes included. Install them regularly with Update Ubuntu Software under Update Software in `es.menu`, which keeps EngineScript's configuration files, or with `apt update` and `apt upgrade`. The `AUTO_UPDATE_PHP` and `AUTO_UPDATE_MARIADB` options are gone, and the next EngineScript update removes them from your options file. Update PHP Patch Release is gone from the menu. Nginx is compiled on the server, so `AUTO_UPDATE_NGINX` still works as before.
+- **apt now offers MariaDB patch releases:** EngineScript's MariaDB repository was set to one exact release, so apt could never offer a newer one. The next EngineScript update changes it to the repository of your installed series: servers on 11.8 get 11.8 releases, and servers on 12.3 get 12.3 releases. apt does not move a server to another series. Moving from 11.8 to 12.3 is still a separate step, Update MariaDB in `es.menu`, with a backup of every database first. New servers still start with the exact MariaDB release EngineScript tested.
 
 ### 🐛 FIXES
 
+- **Update MariaDB keeps a newer patch release:** when apt has already installed a newer patch release than the one EngineScript names, Update MariaDB no longer installs the older one.
+- **A failed move to a new MariaDB series no longer leaves its repository behind:** after a failed Update MariaDB, the repository of the new series could stay in place, and a later `apt upgrade` would have moved the server to that series. Update MariaDB now puts the previous repository back.
+- **Adding PHP's SOAP and igbinary extensions keeps your PHP configuration:** when an EngineScript update adds one of them to an existing server, apt can update the rest of PHP too. If that update also changed one of PHP's configuration files, apt could stop to ask which version to keep, with nobody there to answer. It now keeps the installed files.
+- **Notes about new PHP versions and MariaDB series no longer get lost:** without a Pushbullet token, these one-time notes were never sent but were still marked as sent. They are now marked as sent only after they were, so servers that add a token later get them too.
 - **The control panel's logs are rotated:** `enginescript-api.log` and `enginescript-api-security.log` in `/var/log/EngineScript` were never rotated, so they could grow without limit. They are now rotated monthly, or at the daily logrotate run once one passes 10 MB, and six compressed copies are kept. The control panel writes to the new file straight away, with no restart. Existing servers get the rule with their next EngineScript update.
 
 ## 2026-11-30

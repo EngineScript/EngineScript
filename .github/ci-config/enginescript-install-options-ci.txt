@@ -40,8 +40,6 @@ ENGINESCRIPT_AUTO_UPDATE=0
 
 # Automatic Software Updates (Disabled for CI)
 AUTO_UPDATE_NGINX=0
-AUTO_UPDATE_PHP=0
-AUTO_UPDATE_MARIADB=0
 
 
 ############################

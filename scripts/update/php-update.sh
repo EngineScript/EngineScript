@@ -75,6 +75,7 @@ SWITCH_NEEDED=1
 if [[ "${CURRENT_PHP_VER}" == "${NEW_PHP_VER}" ]]; then
     if [[ ${#OLD_PHP_VERS[@]} -eq 0 ]]; then
         echo "PHP ${NEW_PHP_VER} is already installed and in use. Nothing to switch."
+        echo "Its patch releases come with es.menu > Update Software > Update Ubuntu Software, or with apt."
         exit 0
     fi
     # Left over from an interrupted switch: only remove the other versions
