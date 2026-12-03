@@ -278,6 +278,89 @@ function migrate_nginx_feed_cookies() {
 
 
 # ----------------------------------------------------------------
+# Nginx: hidden files (.env, .git/) are refused
+#
+# Until 2026-12-03 Nginx served hidden files from a site's folder to anyone who asked. This adds
+# the hidden-file rule to the $es_uploads_php map in map-cache.conf, below the rule for PHP in
+# uploads; nginx-block.conf already answers that map's 2 with a 403. /.well-known/ stays
+# reachable. A map without EngineScript's uploads rule is left as it is, with an error. When
+# Nginx's test fails, the file is put back. ES_NGINX_GLOBALS overrides /etc/nginx/globals.
+function migrate_nginx_block_hidden_files() {
+    local maps="${ES_NGINX_GLOBALS:-/etc/nginx/globals}/map-cache.conf"
+    local backup="${maps}.pre-hidden-files"
+    # The lines as in the current map-cache.conf (awk reads them from the environment, which keeps
+    # their backslashes)
+    local uploads='  "~*/wp-content/uploads/.*\.(?:php\d*|phtml|phar)$" 2;'
+    local hidden='  "~/\.(?!well-known(?:/|$))"             2;'
+
+    [[ -f "${maps}" ]] || return 0
+    grep -qxF -e "${hidden}" "${maps}" && return 0
+    if [[ "$(grep -cxF -e "${uploads}" "${maps}")" != "1" ]]; then
+        echo "Error: ${maps} does not have EngineScript's rule for PHP files in uploads, so it was left unchanged and hidden files such as .env are still served. Add the hidden-file line from EngineScript's map-cache.conf to the \$es_uploads_php map, or run Update Nginx, which writes EngineScript's files." >&2
+        return 1
+    fi
+
+    echo "Nginx: refusing hidden files such as .env and .git/..."
+    cp -p "${maps}" "${backup}" || return 1
+    # Written into the file itself, which keeps its owner and mode
+    ES_UPLOADS="${uploads}" ES_HIDDEN="${hidden}" awk '
+        { print }
+        $0 == ENVIRON["ES_UPLOADS"] { print ENVIRON["ES_HIDDEN"] }
+    ' "${backup}" > "${maps}"
+
+    if ! grep -qxF -e "${hidden}" "${maps}" || ! nginx -t > /dev/null 2>&1; then
+        mv -f "${backup}" "${maps}"
+        echo "Error: ${maps} could not be changed, so it was put back: hidden files such as .env are still served. Add the hidden-file line from EngineScript's map-cache.conf to the \$es_uploads_php map, run nginx -t, and reload Nginx." >&2
+        return 1
+    fi
+    rm -f "${backup}"
+    systemctl reload nginx
+}
+
+
+# ----------------------------------------------------------------
+# Nginx: no redirect is cached
+#
+# nginx.conf kept 301 and 302 redirects out of the FastCGI cache, but 303, 307, and 308 fell
+# under "fastcgi_cache_valid any 10s", so a plugin's redirect for one visitor (by language or
+# location) could reach others for 10 seconds. This adds them to the 301 302 line, tests the
+# configuration, and reloads Nginx. A line that is not EngineScript's own is left as it is, with
+# an error. When Nginx's test fails, the file is put back. ES_NGINX_ROOT overrides /etc/nginx.
+function migrate_nginx_redirects_uncached() {
+    local conf="${ES_NGINX_ROOT:-/etc/nginx}/nginx.conf"
+    local backup="${conf}.pre-redirects"
+    local old='  fastcgi_cache_valid 301 302 0;' new='  fastcgi_cache_valid 301 302 303 307 308 0;'
+
+    [[ -f "${conf}" ]] || return 0
+    grep -qxF -e "${new}" "${conf}" && return 0
+    if [[ "$(grep -cxF -e "${old}" "${conf}")" != "1" ]]; then
+        echo "Error: the fastcgi_cache_valid line for redirects in ${conf} is not EngineScript's own, so it was left unchanged. Add 303 307 308 to it, or run Update Nginx, which writes EngineScript's files." >&2
+        return 1
+    fi
+
+    echo "Nginx: no redirect is cached (303, 307, and 308 too)..."
+    cp -p "${conf}" "${backup}" || return 1
+    # Written into the file itself, which keeps its owner and mode
+    ES_OLD="${old}" ES_NEW="${new}" awk '
+        $0 == ENVIRON["ES_OLD"] {
+            print "  # Redirects are never cached: a plugin'"'"'s redirect can depend on the visitor (language, location)"
+            print ENVIRON["ES_NEW"]
+            next
+        }
+        { print }
+    ' "${backup}" > "${conf}"
+
+    if ! grep -qxF -e "${new}" "${conf}" || ! nginx -t > /dev/null 2>&1; then
+        mv -f "${backup}" "${conf}"
+        echo "Error: ${conf} could not be changed, so it was put back: 303, 307, and 308 redirects can still be cached for 10 seconds. Add them to the fastcgi_cache_valid 301 302 0 line, run nginx -t, and reload Nginx." >&2
+        return 1
+    fi
+    rm -f "${backup}"
+    systemctl reload nginx
+}
+
+
+# ----------------------------------------------------------------
 # Install PHP's SOAP extension on existing installs
 #
 # SOAP is in the standard PHP package list since 2026-11-27 (get_php_packages_array): shipping

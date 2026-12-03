@@ -213,6 +213,105 @@ unset -f nginx systemctl
 rm -f "${FEED_CONF}"
 check "a server without the file is fine" "$(run_feed_upgrade)" "0:2"
 
+echo "migrate_nginx_block_hidden_files"
+HIDDEN_DIR="${WORK}/hidden"
+HIDDEN_MAPS="${HIDDEN_DIR}/map-cache.conf"
+MAPS_TEMPLATE="${REPO_ROOT}/config/etc/nginx/globals/map-cache.conf"
+HIDDEN_LINE='  "~/\.(?!well-known(?:/|$))"             2;'
+mkdir -p "${HIDDEN_DIR}"
+# The file before 2026-12-03: the current one without the hidden-file rule
+old_maps_file() { grep -vxF -e "${HIDDEN_LINE}" "${MAPS_TEMPLATE}" > "${HIDDEN_MAPS}"; }
+# Runs in this shell, not in $( ), so the reload count it raises is kept; RUN is its exit status
+run_hidden_upgrade() {
+  RUN=0
+  ES_NGINX_GLOBALS="${HIDDEN_DIR}" migrate_nginx_block_hidden_files > /dev/null 2>&1 || RUN=$?
+}
+NGINX_T=0
+RELOADS=0
+nginx() { return "${NGINX_T}"; }
+systemctl() { [[ "$1" == "reload" ]] && RELOADS=$((RELOADS + 1)); return 0; }
+old_maps_file
+check "the template has the rule once, and the old file has none" \
+  "$(grep -cxF -e "${HIDDEN_LINE}" "${MAPS_TEMPLATE}"):$(grep -cxF -e "${HIDDEN_LINE}" "${HIDDEN_MAPS}" || true)" "1:0"
+run_hidden_upgrade
+check "it adds the rule, and Nginx reloads once" "${RUN}:${RELOADS}" "0:1"
+check "the file is then the same as the template" "$(cmp -s "${HIDDEN_MAPS}" "${MAPS_TEMPLATE}" && echo same)" "same"
+check "the rule is in the \$es_uploads_php map, below the uploads rule" \
+  "$(sed -n '/^map \$uri \$es_uploads_php {/,/^}/p' "${HIDDEN_MAPS}" | grep -nxF -e "${HIDDEN_LINE}" | cut -d: -f1)" "4"
+check "no backup file is left" "$(find "${HIDDEN_DIR}" -type f | wc -l | tr -d ' ')" "1"
+run_hidden_upgrade
+check "running it again changes nothing" "${RUN}:${RELOADS}:$(cmp -s "${HIDDEN_MAPS}" "${MAPS_TEMPLATE}" && echo same)" "0:1:same"
+old_maps_file
+printf '\n# The owner'"'"'s own map\nmap $host $es_custom {\n  default 0;\n}\n' >> "${HIDDEN_MAPS}"
+run_hidden_upgrade
+check "a file with the owner's own changes gets the rule, and keeps them" \
+  "${RUN}:${RELOADS}:$(grep -cxF -e "${HIDDEN_LINE}" "${HIDDEN_MAPS}"):$(grep -c 'es_custom' "${HIDDEN_MAPS}")" "0:2:1:1"
+old_maps_file
+cp "${HIDDEN_MAPS}" "${WORK}/hidden.before"
+NGINX_T=1
+run_hidden_upgrade
+check "a failed nginx -t is reported, and does not reload Nginx" "${RUN}:${RELOADS}" "1:2"
+check "and puts the file back" "$(cmp -s "${HIDDEN_MAPS}" "${WORK}/hidden.before" && find "${HIDDEN_DIR}" -type f | wc -l | tr -d ' ')" "1"
+NGINX_T=0
+grep -v 'wp-content/uploads/\.\*' "${WORK}/hidden.before" > "${HIDDEN_MAPS}"
+cp "${HIDDEN_MAPS}" "${WORK}/hidden.custom"
+run_hidden_upgrade
+check "a map without EngineScript's uploads rule is left alone, with an error" \
+  "${RUN}:${RELOADS}:$(cmp -s "${HIDDEN_MAPS}" "${WORK}/hidden.custom" && echo same)" "1:2:same"
+rm -f "${HIDDEN_MAPS}"
+run_hidden_upgrade
+check "a server without the file is fine" "${RUN}:${RELOADS}" "0:2"
+# The rule's pattern against paths ($uri: decoded, without the query string). Nginx uses PCRE,
+# as grep -P does.
+HIDDEN_RE="$(sed -n 's/^  "~\(.*\)" *2;$/\1/p' <<< "${HIDDEN_LINE}")"
+for path in /.env /.git/config /.git /wp-content/.htaccess /blog/.user.ini /.well-knownx /.well-known.bak; do
+  check "refused: ${path}" "$(grep -cP -e "${HIDDEN_RE}" <<< "${path}" || true)" "1"
+done
+for path in /.well-known/acme-challenge/token /.well-known/traffic-advice /.well-known / /index.php /wp-content/uploads/a.b.jpg /file..jpg /wp-includes/js/jquery/jquery.min.js; do
+  check "served: ${path}" "$(grep -cP -e "${HIDDEN_RE}" <<< "${path}" || true)" "0"
+done
+
+echo "migrate_nginx_redirects_uncached"
+REDIRECT_DIR="${WORK}/redirects"
+REDIRECT_CONF="${REDIRECT_DIR}/nginx.conf"
+CONF_TEMPLATE="${REPO_ROOT}/config/etc/nginx/nginx.conf"
+mkdir -p "${REDIRECT_DIR}"
+# The file before 2026-12-03: 301 and 302 only, without the comment above the line
+old_nginx_conf() {
+  grep -v '^  # Redirects are never cached: ' "${CONF_TEMPLATE}" \
+    | sed 's/^  fastcgi_cache_valid 301 302 303 307 308 0;$/  fastcgi_cache_valid 301 302 0;/' > "${REDIRECT_CONF}"
+}
+run_redirect_upgrade() {
+  RUN=0
+  ES_NGINX_ROOT="${REDIRECT_DIR}" migrate_nginx_redirects_uncached > /dev/null 2>&1 || RUN=$?
+}
+RELOADS=0
+old_nginx_conf
+check "the old file has the 301 302 line, and the template the new one" \
+  "$(grep -cx '  fastcgi_cache_valid 301 302 0;' "${REDIRECT_CONF}"):$(grep -cx '  fastcgi_cache_valid 301 302 303 307 308 0;' "${CONF_TEMPLATE}")" "1:1"
+run_redirect_upgrade
+check "it adds 303, 307, and 308, and Nginx reloads once" "${RUN}:${RELOADS}" "0:1"
+check "the file is then the same as the template" "$(cmp -s "${REDIRECT_CONF}" "${CONF_TEMPLATE}" && echo same)" "same"
+check "no backup file is left" "$(find "${REDIRECT_DIR}" -type f | wc -l | tr -d ' ')" "1"
+run_redirect_upgrade
+check "running it again changes nothing" "${RUN}:${RELOADS}:$(cmp -s "${REDIRECT_CONF}" "${CONF_TEMPLATE}" && echo same)" "0:1:same"
+old_nginx_conf
+cp "${REDIRECT_CONF}" "${WORK}/redirects.before"
+NGINX_T=1
+run_redirect_upgrade
+check "a failed nginx -t is reported, and does not reload Nginx" "${RUN}:${RELOADS}" "1:1"
+check "and puts the file back" "$(cmp -s "${REDIRECT_CONF}" "${WORK}/redirects.before" && find "${REDIRECT_DIR}" -type f | wc -l | tr -d ' ')" "1"
+NGINX_T=0
+sed -i 's/^  fastcgi_cache_valid 301 302 0;$/  fastcgi_cache_valid 301 302 1m;/' "${REDIRECT_CONF}"
+cp "${REDIRECT_CONF}" "${WORK}/redirects.custom"
+run_redirect_upgrade
+check "an owner's own redirect line is left alone, with an error" \
+  "${RUN}:${RELOADS}:$(cmp -s "${REDIRECT_CONF}" "${WORK}/redirects.custom" && echo same)" "1:1:same"
+unset -f nginx systemctl
+rm -f "${REDIRECT_CONF}"
+run_redirect_upgrade
+check "a server without the file is fine" "${RUN}:${RELOADS}" "0:1"
+
 # The "if" in php-fpm.conf must run wherever it is included: "break", "last", and "return" end
 # the rewrite rules of their location
 early_rewrites() {

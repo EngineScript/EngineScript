@@ -72,6 +72,10 @@ ONE_TIME_UPGRADES=(
   ensure_php_soap
   # Nginx: cached feeds and sitemaps never hand one visitor's cookie to another (security)
   migrate_nginx_feed_cookies
+  # Nginx: hidden files such as .env and .git/ are refused (security)
+  migrate_nginx_block_hidden_files
+  # Nginx: 303, 307, and 308 redirects are never cached, as 301 and 302 already were
+  migrate_nginx_redirects_uncached
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then
