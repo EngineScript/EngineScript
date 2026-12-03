@@ -136,7 +136,7 @@ UBUNTU_PRO_EDGE=0
 ENGINESCRIPT_AUTO_UPDATE=1
 
 ## Automatic Software Updates (Recommended) ##
-# Installs new releases of Nginx, PHP, and MariaDB about a day after EngineScript has tested
+# Installs new releases of Nginx about a day after EngineScript has tested
 # and released them. Each update backs up first, checks that your sites still work, and puts
 # the previous setup back where it can if they do not. With a Pushbullet token (below), you get
 # a note after each update, and when one fails.
@@ -144,13 +144,6 @@ ENGINESCRIPT_AUTO_UPDATE=1
 #
 # Nginx: rebuilt when Nginx, OpenSSL, PCRE2, or zlib has a new release (sites keep serving throughout)
 AUTO_UPDATE_NGINX=1
-# PHP: patch releases of the installed version only (for example 8.5.1 to 8.5.2).
-# Switching to a new version (8.5 to 8.6) is never automatic.
-AUTO_UPDATE_PHP=1
-# MariaDB: patch releases of the installed series only (for example 12.3.4 to 12.3.5, or 11.8.9
-# to 11.8.10 on a server that keeps the previous series). A new series is never automatic.
-# Every database is backed up first. MariaDB restarts (a few seconds without a database).
-AUTO_UPDATE_MARIADB=1
 
 # EngineScript Test Mode
 # When enabled, install and update scripts will use the update-software-versions branch instead of the master branch.
@@ -232,7 +225,9 @@ CF_ACCOUNT_EMAIL="PLACEHOLDER"
 
 ## Pushbullet (Optional) ##
 # The daily checksum and uploads-directory PHP file scans always run and log to /var/log/EngineScript.
-# With a token, they also send you a note when they find something.
+# With a token, they also send you a note when they find something. You also get notes about
+# automatic updates (done or failed), upgrade steps that did not finish, tools that could not
+# be installed, and new PHP versions and MariaDB series.
 # Create your token at https://www.pushbullet.com/#settings/account
 PUSHBULLET_TOKEN="PLACEHOLDER"
 

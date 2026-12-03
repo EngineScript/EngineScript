@@ -93,6 +93,10 @@ echo ""
 # that fails is reported by the script and runs again on the next update; the update carries on.
 run_step "Auto-Upgrades" /usr/local/bin/enginescript/scripts/functions/auto-upgrade/normal-auto-upgrade.sh || true
 
+# MariaDB's patch releases come through apt. Servers installed before 2026-12 have a repository
+# for one release only; a server where the change failed earlier gets it here too.
+use_mariadb_series_repository || true
+
 # Server settings that follow EngineScript's files (cron jobs, logrotate, kernel settings).
 # A scheduled update syncs them only when it fetched a new version; a manual update always does.
 # The cron jobs are checked on every update, since they follow the install options too.
@@ -176,8 +180,8 @@ echo ""
 
 
 # --------------------------------------------------------
-# Automatic software updates (Nginx, PHP, MariaDB), on scheduled runs only. They follow the
-# versions just fetched and the AUTO_UPDATE_* install options, and have their own log.
+# Automatic Nginx updates, on scheduled runs only. They follow the versions just fetched and
+# the AUTO_UPDATE_NGINX install option, and have their own log.
 if [[ "${SCHEDULED}" == "1" ]]; then
     AUTO_UPDATE_LOG="/var/log/EngineScript/cron-software-auto-update.log"
     if [[ ! -e "${AUTO_UPDATE_LOG}" ]]; then
