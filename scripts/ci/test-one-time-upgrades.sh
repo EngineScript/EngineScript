@@ -300,6 +300,95 @@ unset -f nginx systemctl
 rm -rf "${AUTH_ROOT}"
 check "a server without the files is fine, and gets none" "$(run_auth_upgrade):$([[ -e "${AUTH_ROOT}" ]] && echo created || echo absent)" "0:4:absent"
 
+echo "migrate_nginx_pq_preference"
+PQ_ROOT="${WORK}/pq"
+PQ_TEMPLATES="${REPO_ROOT}/config/etc/nginx"
+PQ_FILES=(ssl/sslshared.conf admin/admin.localhost.conf nginx.conf)
+# The three files as the previous version installed them: the current ones without the change
+old_pq_files() {
+  rm -rf "${PQ_ROOT}"
+  mkdir -p "${PQ_ROOT}/ssl" "${PQ_ROOT}/admin"
+  awk '
+    /^# X25519MLKEM768 is a hybrid post-quantum key exchange/ { print "# X25519MLKEM768 is a hybrid post-quantum key exchange (OpenSSL 3.5 or newer)"; skip = 1; next }
+    skip && /^#/ { next }
+    { skip = 0; sub(/X25519MLKEM768\/X25519:P-256:P-384/, "X25519MLKEM768:X25519:P-256:P-384"); print }
+  ' "${PQ_TEMPLATES}/ssl/sslshared.conf" > "${PQ_ROOT}/ssl/sslshared.conf"
+  sed 's#X25519MLKEM768/X25519:P-256:P-384#X25519MLKEM768:X25519:P-256:P-384#' "${PQ_TEMPLATES}/admin/admin.localhost.conf" > "${PQ_ROOT}/admin/admin.localhost.conf"
+  # shellcheck disable=SC2016  # Nginx variables, as text
+  sed 's# \$ssl_curve'"'"';$#'"'"';#' "${PQ_TEMPLATES}/nginx.conf" > "${PQ_ROOT}/nginx.conf"
+}
+# "<exit status>:<reloads so far>"; the reloads are counted in a file, since a check runs this
+# in a subshell
+PQ_RELOADS="${WORK}/pq-reloads"
+: > "${PQ_RELOADS}"
+run_pq_upgrade() {
+  local status=0
+  ES_NGINX_ROOT="${PQ_ROOT}" migrate_nginx_pq_preference > /dev/null 2>&1 || status=$?
+  echo "${status}:$(wc -l < "${PQ_RELOADS}" | tr -d ' ')"
+}
+# "same" for each of the three files that matches the current one
+pq_same() {
+  local file out=""
+  for file in "${PQ_FILES[@]}"; do
+    if cmp -s "${PQ_ROOT}/${file}" "${PQ_TEMPLATES}/${file}"; then out+="same "; else out+="${file} "; fi
+  done
+  echo "${out% }"
+}
+pq_files() { find "${PQ_ROOT}" -type f | wc -l | tr -d ' '; }
+NGINX_T=0
+NGINX_ACTIVE=0
+nginx() { return "${NGINX_T}"; }
+systemctl() {
+  case "$1" in
+    reload) echo reload >> "${PQ_RELOADS}" ;;
+    is-active) return "${NGINX_ACTIVE}" ;;
+    *) ;;
+  esac
+  return 0
+}
+old_pq_files
+check "the old files have the old list and no \$ssl_curve" \
+  "$(grep -c 'X25519MLKEM768:X25519:P-256:P-384;' "${PQ_ROOT}/ssl/sslshared.conf" "${PQ_ROOT}/admin/admin.localhost.conf" | cut -d: -f2 | paste -sd' ' -):$(grep -c 'ssl_curve' "${PQ_ROOT}/nginx.conf" || true)" "1 1:0"
+check "the upgrade succeeds and reloads Nginx once" "$(run_pq_upgrade)" "0:1"
+check "all three files now match the current ones" "$(pq_same)" "same same same"
+check "no backup files are left" "$(pq_files)" "3"
+check "running it again changes nothing" "$(run_pq_upgrade):$(pq_same)" "0:1:same same same"
+
+old_pq_files
+sed -i 's#ssl_ecdh_curve X25519MLKEM768:X25519:P-256:P-384;#ssl_ecdh_curve X25519MLKEM768:X25519;#' "${PQ_ROOT}/admin/admin.localhost.conf"
+for f in "${PQ_FILES[@]}"; do cp "${PQ_ROOT}/${f}" "${WORK}/pq-before-$(basename "${f}")"; done
+pq_unchanged() {
+  local f out=""
+  for f in "${PQ_FILES[@]}"; do
+    if cmp -s "${PQ_ROOT}/${f}" "${WORK}/pq-before-$(basename "${f}")"; then out+="same "; else out+="${f} "; fi
+  done
+  echo "${out% }"
+}
+check "a key exchange line the owner changed is reported, and Nginx is not reloaded" "$(run_pq_upgrade)" "1:1"
+check "and no file is changed" "$(pq_unchanged):$(pq_files)" "same same same:3"
+
+old_pq_files
+for f in "${PQ_FILES[@]}"; do cp "${PQ_ROOT}/${f}" "${WORK}/pq-before-$(basename "${f}")"; done
+NGINX_T=1
+check "a failed nginx -t is reported, and does not reload Nginx" "$(run_pq_upgrade)" "1:1"
+check "and puts every file back" "$(pq_unchanged):$(pq_files)" "same same same:3"
+NGINX_T=0
+
+old_pq_files
+# shellcheck disable=SC2016  # an Nginx variable, as text
+sed -i 's#\$ssl_protocol \$ssl_cipher#$ssl_protocol $ssl_cipher $request_id#' "${PQ_ROOT}/nginx.conf"
+cp "${PQ_ROOT}/nginx.conf" "${WORK}/pq-custom-nginx.conf"
+check "a log format the owner changed is left as it is, and the key exchange still changes" \
+  "$(run_pq_upgrade):$(cmp -s "${PQ_ROOT}/nginx.conf" "${WORK}/pq-custom-nginx.conf" && echo kept):$(grep -c 'X25519MLKEM768/X25519' "${PQ_ROOT}/ssl/sslshared.conf")" "0:2:kept:1"
+
+old_pq_files
+NGINX_ACTIVE=1
+check "a stopped Nginx is not reloaded" "$(run_pq_upgrade):$(pq_same)" "0:2:same same same"
+NGINX_ACTIVE=0
+unset -f nginx systemctl
+rm -rf "${PQ_ROOT}"
+check "a server without the files is fine, and gets none" "$(run_pq_upgrade):$([[ -e "${PQ_ROOT}" ]] && echo created || echo absent)" "0:2:absent"
+
 # The "if" in php-fpm.conf must run wherever it is included: "break", "last", and "return" end
 # the rewrite rules of their location
 early_rewrites() {

@@ -76,6 +76,8 @@ ONE_TIME_UPGRADES=(
   remove_apt_auto_update_options
   # Nginx: responses to requests with an Authorization header are never cached (security)
   migrate_nginx_authorization_cache
+  # Nginx: post-quantum key exchange preferred, and logged (X25519MLKEM768)
+  migrate_nginx_pq_preference
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then
