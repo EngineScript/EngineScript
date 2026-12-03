@@ -213,6 +213,182 @@ unset -f nginx systemctl
 rm -f "${FEED_CONF}"
 check "a server without the file is fine" "$(run_feed_upgrade)" "0:2"
 
+echo "migrate_nginx_authorization_cache"
+AUTH_ROOT="${WORK}/auth"
+AUTH_CONF="${AUTH_ROOT}/nginx.conf"
+AUTH_MAPS="${AUTH_ROOT}/globals/map-cache.conf"
+mkdir -p "${AUTH_ROOT}/globals"
+# The two files as the previous version installed them: the current ones without the change
+old_auth_files() {
+  # shellcheck disable=SC2016  # an Nginx variable, as text
+  sed 's/ \$es_http_authorization;$/;/' "${REPO_ROOT}/config/etc/nginx/nginx.conf" > "${AUTH_CONF}"
+  awk '
+    /^# Requests with an Authorization header skip the FastCGI cache/ { skip = 1; held = ""; next }
+    skip && /^}/ { skip = 0; next }
+    skip { next }
+    held != "" { print held; held = "" }
+    /^$/ { held = " "; next }
+    { print }
+    END { if (held != "") print "" }
+  ' "${REPO_ROOT}/config/etc/nginx/globals/map-cache.conf" | sed 's/^ $//' > "${AUTH_MAPS}"
+}
+# "<exit status>:<reloads so far>". The reloads are counted in a file, since a check runs this
+# in a subshell.
+AUTH_RELOADS="${WORK}/auth-reloads"
+: > "${AUTH_RELOADS}"
+run_auth_upgrade() {
+  local status=0
+  ES_NGINX_ROOT="${AUTH_ROOT}" migrate_nginx_authorization_cache > /dev/null 2>&1 || status=$?
+  echo "${status}:$(wc -l < "${AUTH_RELOADS}" | tr -d ' ')"
+}
+same_as() { if cmp -s "$1" "$2"; then echo same; else echo different; fi; }
+auth_files() { find "${AUTH_ROOT}" -type f | wc -l | tr -d ' '; }
+NGINX_T=0
+NGINX_ACTIVE=0
+nginx() { return "${NGINX_T}"; }
+systemctl() {
+  case "$1" in
+    reload) echo reload >> "${AUTH_RELOADS}" ;;
+    is-active) return "${NGINX_ACTIVE}" ;;
+    *) ;;
+  esac
+  return 0
+}
+old_auth_files
+check "the old files have no Authorization rule" "$(cat "${AUTH_CONF}" "${AUTH_MAPS}" | grep -c 'es_http_authorization' || true)" "0"
+# shellcheck disable=SC2016  # an Nginx variable, as text
+check "the current files have it in the map and in both cache lines" \
+  "$(grep -c 'es_http_authorization' "${REPO_ROOT}/config/etc/nginx/globals/map-cache.conf"):$(grep -cE '^  fastcgi_(cache_bypass|no_cache) .*\$es_http_authorization;$' "${REPO_ROOT}/config/etc/nginx/nginx.conf")" "1:2"
+check "the upgrade succeeds and reloads Nginx once" "$(run_auth_upgrade)" "0:1"
+check "nginx.conf now matches the current file" "$(same_as "${AUTH_CONF}" "${REPO_ROOT}/config/etc/nginx/nginx.conf")" "same"
+check "map-cache.conf now matches the current file" "$(same_as "${AUTH_MAPS}" "${REPO_ROOT}/config/etc/nginx/globals/map-cache.conf")" "same"
+check "no backup files are left" "$(auth_files)" "2"
+check "running it again changes nothing" "$(run_auth_upgrade):$(same_as "${AUTH_CONF}" "${REPO_ROOT}/config/etc/nginx/nginx.conf")" "0:1:same"
+
+old_auth_files
+cp "${AUTH_CONF}" "${WORK}/auth-conf.before"
+cp "${AUTH_MAPS}" "${WORK}/auth-maps.before"
+# shellcheck disable=SC2016  # an Nginx variable, as text
+sed -i 's/^  fastcgi_cache_bypass \$skip_cache;$/  fastcgi_cache_bypass $skip_cache $my_rule;/' "${AUTH_CONF}"
+cp "${AUTH_CONF}" "${WORK}/auth-conf.custom"
+check "a cache line the owner changed is reported, and Nginx is not reloaded" "$(run_auth_upgrade)" "1:1"
+check "and both files stay as they were" "$(same_as "${AUTH_CONF}" "${WORK}/auth-conf.custom"):$(same_as "${AUTH_MAPS}" "${WORK}/auth-maps.before"):$(auth_files)" "same:same:2"
+
+cp "${WORK}/auth-conf.before" "${AUTH_CONF}"
+NGINX_T=1
+check "a failed nginx -t is reported, and does not reload Nginx" "$(run_auth_upgrade)" "1:1"
+check "and puts both files back" "$(same_as "${AUTH_CONF}" "${WORK}/auth-conf.before"):$(same_as "${AUTH_MAPS}" "${WORK}/auth-maps.before"):$(auth_files)" "same:same:2"
+NGINX_T=0
+
+grep -v 'es_no_cache_setcookie {' "${WORK}/auth-maps.before" | sed '/^# Responses that set WooCommerce/,/^}/d' > "${AUTH_MAPS}"
+# shellcheck disable=SC2016  # Nginx variables, as text
+check "a map-cache.conf without the Set-Cookie map gets the map at its end" \
+  "$(run_auth_upgrade):$(tail -n 4 "${AUTH_MAPS}" | head -n 1)" '0:2:map $http_authorization $es_http_authorization {'
+
+old_auth_files
+ES_NGINX_ROOT="${AUTH_ROOT}" migrate_nginx_authorization_cache > /dev/null
+cp "${WORK}/auth-conf.before" "${AUTH_CONF}"
+# shellcheck disable=SC2016  # an Nginx variable, as text
+check "a server that has the map but not the cache lines gets only the lines" \
+  "$(run_auth_upgrade):$(grep -c '^map \$http_authorization' "${AUTH_MAPS}"):$(same_as "${AUTH_CONF}" "${REPO_ROOT}/config/etc/nginx/nginx.conf")" "0:4:1:same"
+
+old_auth_files
+NGINX_ACTIVE=1
+check "a stopped Nginx is not reloaded" "$(run_auth_upgrade):$(same_as "${AUTH_CONF}" "${REPO_ROOT}/config/etc/nginx/nginx.conf")" "0:4:same"
+NGINX_ACTIVE=0
+unset -f nginx systemctl
+rm -rf "${AUTH_ROOT}"
+check "a server without the files is fine, and gets none" "$(run_auth_upgrade):$([[ -e "${AUTH_ROOT}" ]] && echo created || echo absent)" "0:4:absent"
+
+echo "migrate_nginx_pq_preference"
+PQ_ROOT="${WORK}/pq"
+PQ_TEMPLATES="${REPO_ROOT}/config/etc/nginx"
+PQ_FILES=(ssl/sslshared.conf admin/admin.localhost.conf nginx.conf)
+# The three files as the previous version installed them: the current ones without the change
+old_pq_files() {
+  rm -rf "${PQ_ROOT}"
+  mkdir -p "${PQ_ROOT}/ssl" "${PQ_ROOT}/admin"
+  awk '
+    /^# X25519MLKEM768 is a hybrid post-quantum key exchange/ { print "# X25519MLKEM768 is a hybrid post-quantum key exchange (OpenSSL 3.5 or newer)"; skip = 1; next }
+    skip && /^#/ { next }
+    { skip = 0; sub(/X25519MLKEM768\/X25519:P-256:P-384/, "X25519MLKEM768:X25519:P-256:P-384"); print }
+  ' "${PQ_TEMPLATES}/ssl/sslshared.conf" > "${PQ_ROOT}/ssl/sslshared.conf"
+  sed 's#X25519MLKEM768/X25519:P-256:P-384#X25519MLKEM768:X25519:P-256:P-384#' "${PQ_TEMPLATES}/admin/admin.localhost.conf" > "${PQ_ROOT}/admin/admin.localhost.conf"
+  # shellcheck disable=SC2016  # Nginx variables, as text
+  sed 's# \$ssl_curve'"'"';$#'"'"';#' "${PQ_TEMPLATES}/nginx.conf" > "${PQ_ROOT}/nginx.conf"
+}
+# "<exit status>:<reloads so far>"; the reloads are counted in a file, since a check runs this
+# in a subshell
+PQ_RELOADS="${WORK}/pq-reloads"
+: > "${PQ_RELOADS}"
+run_pq_upgrade() {
+  local status=0
+  ES_NGINX_ROOT="${PQ_ROOT}" migrate_nginx_pq_preference > /dev/null 2>&1 || status=$?
+  echo "${status}:$(wc -l < "${PQ_RELOADS}" | tr -d ' ')"
+}
+# "same" for each of the three files that matches the current one
+pq_same() {
+  local file out=""
+  for file in "${PQ_FILES[@]}"; do
+    if cmp -s "${PQ_ROOT}/${file}" "${PQ_TEMPLATES}/${file}"; then out+="same "; else out+="${file} "; fi
+  done
+  echo "${out% }"
+}
+pq_files() { find "${PQ_ROOT}" -type f | wc -l | tr -d ' '; }
+NGINX_T=0
+NGINX_ACTIVE=0
+nginx() { return "${NGINX_T}"; }
+systemctl() {
+  case "$1" in
+    reload) echo reload >> "${PQ_RELOADS}" ;;
+    is-active) return "${NGINX_ACTIVE}" ;;
+    *) ;;
+  esac
+  return 0
+}
+old_pq_files
+check "the old files have the old list and no \$ssl_curve" \
+  "$(grep -c 'X25519MLKEM768:X25519:P-256:P-384;' "${PQ_ROOT}/ssl/sslshared.conf" "${PQ_ROOT}/admin/admin.localhost.conf" | cut -d: -f2 | paste -sd' ' -):$(grep -c 'ssl_curve' "${PQ_ROOT}/nginx.conf" || true)" "1 1:0"
+check "the upgrade succeeds and reloads Nginx once" "$(run_pq_upgrade)" "0:1"
+check "all three files now match the current ones" "$(pq_same)" "same same same"
+check "no backup files are left" "$(pq_files)" "3"
+check "running it again changes nothing" "$(run_pq_upgrade):$(pq_same)" "0:1:same same same"
+
+old_pq_files
+sed -i 's#ssl_ecdh_curve X25519MLKEM768:X25519:P-256:P-384;#ssl_ecdh_curve X25519MLKEM768:X25519;#' "${PQ_ROOT}/admin/admin.localhost.conf"
+for f in "${PQ_FILES[@]}"; do cp "${PQ_ROOT}/${f}" "${WORK}/pq-before-$(basename "${f}")"; done
+pq_unchanged() {
+  local f out=""
+  for f in "${PQ_FILES[@]}"; do
+    if cmp -s "${PQ_ROOT}/${f}" "${WORK}/pq-before-$(basename "${f}")"; then out+="same "; else out+="${f} "; fi
+  done
+  echo "${out% }"
+}
+check "a key exchange line the owner changed is reported, and Nginx is not reloaded" "$(run_pq_upgrade)" "1:1"
+check "and no file is changed" "$(pq_unchanged):$(pq_files)" "same same same:3"
+
+old_pq_files
+for f in "${PQ_FILES[@]}"; do cp "${PQ_ROOT}/${f}" "${WORK}/pq-before-$(basename "${f}")"; done
+NGINX_T=1
+check "a failed nginx -t is reported, and does not reload Nginx" "$(run_pq_upgrade)" "1:1"
+check "and puts every file back" "$(pq_unchanged):$(pq_files)" "same same same:3"
+NGINX_T=0
+
+old_pq_files
+# shellcheck disable=SC2016  # an Nginx variable, as text
+sed -i 's#\$ssl_protocol \$ssl_cipher#$ssl_protocol $ssl_cipher $request_id#' "${PQ_ROOT}/nginx.conf"
+cp "${PQ_ROOT}/nginx.conf" "${WORK}/pq-custom-nginx.conf"
+check "a log format the owner changed is left as it is, and the key exchange still changes" \
+  "$(run_pq_upgrade):$(cmp -s "${PQ_ROOT}/nginx.conf" "${WORK}/pq-custom-nginx.conf" && echo kept):$(grep -c 'X25519MLKEM768/X25519' "${PQ_ROOT}/ssl/sslshared.conf")" "0:2:kept:1"
+
+old_pq_files
+NGINX_ACTIVE=1
+check "a stopped Nginx is not reloaded" "$(run_pq_upgrade):$(pq_same)" "0:2:same same same"
+NGINX_ACTIVE=0
+unset -f nginx systemctl
+rm -rf "${PQ_ROOT}"
+check "a server without the files is fine, and gets none" "$(run_pq_upgrade):$([[ -e "${PQ_ROOT}" ]] && echo created || echo absent)" "0:2:absent"
+
 echo "migrate_nginx_block_hidden_files"
 HIDDEN_DIR="${WORK}/hidden"
 HIDDEN_MAPS="${HIDDEN_DIR}/map-cache.conf"
@@ -343,27 +519,96 @@ echo "add_auto_update_options"
 NOTES=0
 notify_admin() { NOTES=$((NOTES + 1)); }
 # An options file from before the automatic software updates
-sed '/^## Automatic Software Updates/,/^AUTO_UPDATE_MARIADB=/d' "${REPO_ROOT}/config/home/enginescript-install-options.txt" > "${WORK}/options.txt"
+sed '/^## Automatic Software Updates/,/^AUTO_UPDATE_NGINX=/d' "${REPO_ROOT}/config/home/enginescript-install-options.txt" > "${WORK}/options.txt"
 chmod 600 "${WORK}/options.txt"
 check "the old options file has none of the options" "$(grep -c '^AUTO_UPDATE_' "${WORK}/options.txt")" "0"
 ENGINESCRIPT_INSTALL_OPTIONS_FILE="${WORK}/options.txt" add_auto_update_options > /dev/null
-check "the three options are added, switched on" "$(grep '^AUTO_UPDATE_' "${WORK}/options.txt" | tr '\n' ' ')" "AUTO_UPDATE_NGINX=1 AUTO_UPDATE_PHP=1 AUTO_UPDATE_MARIADB=1 "
-check "they follow ENGINESCRIPT_AUTO_UPDATE" "$(grep -A2 '^ENGINESCRIPT_AUTO_UPDATE=' "${WORK}/options.txt" | tail -n 1)" "## Automatic Software Updates (Recommended) ##"
-check "the file still loads, with every other option" "$(bash -c 'source "$1" && echo "${ENGINESCRIPT_AUTO_UPDATE}${AUTO_UPDATE_PHP}${TEST_MODE}"' _ "${WORK}/options.txt")" "110"
+check "Nginx's option is added, switched on, and no other" "$(grep '^AUTO_UPDATE_' "${WORK}/options.txt" | tr '\n' ' ')" "AUTO_UPDATE_NGINX=1 "
+check "it follows ENGINESCRIPT_AUTO_UPDATE" "$(grep -A2 '^ENGINESCRIPT_AUTO_UPDATE=' "${WORK}/options.txt" | tail -n 1)" "## Automatic Software Updates (Recommended) ##"
+check "the file still loads, with every other option" "$(bash -c 'source "$1" && echo "${ENGINESCRIPT_AUTO_UPDATE}${AUTO_UPDATE_NGINX}${TEST_MODE}"' _ "${WORK}/options.txt")" "110"
 check "the file keeps its mode" "$(stat -c %a "${WORK}/options.txt")" "600"
 check "the admin gets one note" "${NOTES}" "1"
 ENGINESCRIPT_INSTALL_OPTIONS_FILE="${WORK}/options.txt" add_auto_update_options > /dev/null
-check "running it again changes nothing" "$(grep -c '^AUTO_UPDATE_' "${WORK}/options.txt"):${NOTES}" "3:1"
-sed -i -e '/^AUTO_UPDATE_PHP=/d' -e 's/^AUTO_UPDATE_MARIADB=1/AUTO_UPDATE_MARIADB=0/' "${WORK}/options.txt"
+check "running it again changes nothing" "$(grep -c '^AUTO_UPDATE_' "${WORK}/options.txt"):${NOTES}" "1:1"
+sed -i 's/^AUTO_UPDATE_NGINX=1/AUTO_UPDATE_NGINX=0/' "${WORK}/options.txt"
 ENGINESCRIPT_INSTALL_OPTIONS_FILE="${WORK}/options.txt" add_auto_update_options > /dev/null
-check "a missing option is added, and one the admin switched off stays off" "$(grep -c '^AUTO_UPDATE_NGINX=1$' "${WORK}/options.txt")$(grep -c '^AUTO_UPDATE_PHP=1$' "${WORK}/options.txt")$(grep -c '^AUTO_UPDATE_MARIADB=0$' "${WORK}/options.txt")$(grep -c '^AUTO_UPDATE_MARIADB=1$' "${WORK}/options.txt")" "1110"
+check "an option the admin switched off stays off" "$(grep '^AUTO_UPDATE_' "${WORK}/options.txt" | tr '\n' ' ')" "AUTO_UPDATE_NGINX=0 "
 printf 'DEBUG_INSTALL=0\n' > "${WORK}/short-options.txt"
 ENGINESCRIPT_INSTALL_OPTIONS_FILE="${WORK}/short-options.txt" add_auto_update_options > /dev/null
-check "a file without ENGINESCRIPT_AUTO_UPDATE gets them at the end" "$(tail -n 1 "${WORK}/short-options.txt")" "AUTO_UPDATE_MARIADB=1"
+check "a file without ENGINESCRIPT_AUTO_UPDATE gets it at the end" "$(tail -n 1 "${WORK}/short-options.txt")" "AUTO_UPDATE_NGINX=1"
 NOTES_BEFORE="${NOTES}"
 ENGINESCRIPT_INSTALL_OPTIONS_FILE="${WORK}/missing.txt" add_auto_update_options
 check "a server without an options file is fine, gets none, and sends no note" "$?:$([[ -e "${WORK}/missing.txt" ]] && echo created || echo absent):$((NOTES - NOTES_BEFORE))" "0:absent:0"
-unset -f notify_admin
+
+echo "remove_apt_auto_update_options"
+# The three texts servers have: the templates of 2026-11-13 and 2026-11-26, and the one that
+# add_auto_update_options added
+HEAD_TEXT="ENGINESCRIPT_AUTO_UPDATE=1
+
+## Automatic Software Updates (Recommended) ##"
+PHP_TEMPLATE="# PHP: patch releases of the installed version only (for example 8.5.1 to 8.5.2).
+# Switching to a new version (8.5 to 8.6) is never automatic.
+AUTO_UPDATE_PHP=1"
+NGINX_TEXT="# Nginx: rebuilt when Nginx, OpenSSL, PCRE2, or zlib has a new release
+AUTO_UPDATE_NGINX=1"
+TAIL_TEXT="
+## Pushbullet (Optional) ##
+PUSHBULLET_TOKEN=\"x\""
+OLD_INTRO="# Installs new releases of Nginx, PHP, and MariaDB about a day after EngineScript has tested"
+printf '%s\n' "${HEAD_TEXT}" "${OLD_INTRO}" "${NGINX_TEXT}" "${PHP_TEMPLATE}" \
+  "# MariaDB: patch releases of the installed series only (for example 11.8.1 to 11.8.2)." \
+  "# Every database is backed up first. MariaDB restarts (a few seconds without a database)." \
+  "AUTO_UPDATE_MARIADB=1" "${TAIL_TEXT}" > "${WORK}/options-1113.txt"
+printf '%s\n' "${HEAD_TEXT}" "${OLD_INTRO}" "${NGINX_TEXT}" "${PHP_TEMPLATE}" \
+  "# MariaDB: patch releases of the installed series only (for example 12.3.4 to 12.3.5, or 11.8.9" \
+  "# to 11.8.10 on a server that keeps the previous series). A new series is never automatic." \
+  "# Every database is backed up first. MariaDB restarts (a few seconds without a database)." \
+  "AUTO_UPDATE_MARIADB=0" "${TAIL_TEXT}" > "${WORK}/options-1126.txt"
+printf '%s\n' "${HEAD_TEXT}" "${OLD_INTRO}" "${NGINX_TEXT}" \
+  "# PHP: patch releases of the installed version only. Switching to a new version is never automatic." \
+  "AUTO_UPDATE_PHP=\"0\"" \
+  "# MariaDB: patch releases of the installed series only. Every database is backed up first. MariaDB restarts." \
+  "AUTO_UPDATE_MARIADB='0'" "${TAIL_TEXT}" > "${WORK}/options-added.txt"
+printf '%s\n' "${HEAD_TEXT}" "# Installs new releases of Nginx about a day after EngineScript has tested" \
+  "${NGINX_TEXT}" "${TAIL_TEXT}" > "${WORK}/options-expected.txt"
+NOTE_TEXT=""
+notify_admin() { NOTES=$((NOTES + 1)); NOTE_TEXT="$2"; }
+# Usage: remove_options <options file> <ENGINESCRIPT_AUTO_UPDATE>. Sets RESULT to the status and
+# the notes sent (not in a subshell: NOTE_TEXT is checked)
+remove_options() {
+  local status=0
+  NOTES=0
+  NOTE_TEXT=""
+  ENGINESCRIPT_INSTALL_OPTIONS_FILE="$1" ENGINESCRIPT_AUTO_UPDATE="$2" ES_AUTO_UPDATE_DIR="${WORK}/auto-update" \
+    remove_apt_auto_update_options > /dev/null || status=$?
+  RESULT="${status}:${NOTES}"
+}
+mkdir -p "${WORK}/auto-update"
+touch "${WORK}/auto-update/"{php,mariadb,nginx}.{pending,failed,last} "${WORK}/auto-update/php-version.notified"
+cp "${WORK}/options-1113.txt" "${WORK}/options-es-off.txt"
+chmod 600 "${WORK}/options-1113.txt"
+remove_options "${WORK}/options-1113.txt" 1
+check "a server that had both on gets one note, which names both" "${RESULT}:$(grep -c 'PHP MariaDB' <<< "${NOTE_TEXT}")" "0:1:1"
+check "the options file keeps its mode" "$(stat -c %a "${WORK}/options-1113.txt")" "600"
+check "only the PHP and MariaDB update records are removed" "$(find "${WORK}/auto-update" -mindepth 1 -printf '%f\n' | sort | tr '\n' ' ')" \
+  "nginx.failed nginx.last nginx.pending php-version.notified "
+remove_options "${WORK}/options-1113.txt" 1
+check "running it again sends no note" "${RESULT}" "0:0"
+remove_options "${WORK}/options-1126.txt" 1
+check "a server that had only PHP on gets a note about PHP only" "${RESULT}:$(grep -c 'PHP' <<< "${NOTE_TEXT}"):$(grep -c 'MariaDB' <<< "${NOTE_TEXT}" || true)" "0:1:1:0"
+remove_options "${WORK}/options-added.txt" 1
+check "a server that had both off gets no note" "${RESULT}" "0:0"
+for text in 1113 1126 added; do
+  check "the ${text} text: both options and their comments are removed, and nothing else" \
+    "$(cmp "${WORK}/options-${text}.txt" "${WORK}/options-expected.txt" && echo same)" "same"
+done
+remove_options "${WORK}/options-es-off.txt" 0
+check "a server with EngineScript's updates off gets no note" "${RESULT}" "0:0"
+remove_options "${WORK}/missing.txt" 1
+check "a server without an options file is fine" "${RESULT}" "0:0"
+check "the options template has neither option" \
+  "$(grep -cE 'AUTO_UPDATE_(PHP|MARIADB)' "${REPO_ROOT}/config/home/enginescript-install-options.txt" || true)" "0"
+unset -f notify_admin remove_options
 
 echo "add_missing_ppas (the weekly job)"
 # shellcheck disable=SC2034  # read by add_missing_ppas
@@ -590,7 +835,11 @@ dpkg-query() {
   done
   return 1
 }
+# The install must run without questions, and keep EngineScript's configuration files
 apt-get() {
+  if [[ "${DEBIAN_FRONTEND:-}" != "noninteractive" || "$*" != *"--force-confdef"*"--force-confold"* ]]; then
+    echo "apt-get could stop to ask" >> "${WORK}/soap-calls"
+  fi
   echo "apt-get ${*: -1}" >> "${WORK}/soap-calls"
   [[ "${*: -1}" != "php${SOAP_FAIL}-soap" ]]
 }
@@ -604,6 +853,11 @@ check "SOAP is installed where it is missing, and that version's PHP-FPM reloade
 check "versions that have SOAP are left alone" "$(run_soap_upgrade "8.4 8.5" "")" "0:"
 check "a failed install is reported, so the next update tries again" "$(run_soap_upgrade "" "8.4")" \
   "1:apt-get php8.4-soap;apt-get php8.5-soap;systemctl reload php8.5-fpm;"
+echo "ensure_php_igbinary"
+rm -f "${WORK}/soap-calls"
+SOAP_HAVE="" SOAP_FAIL="" ensure_php_igbinary > /dev/null 2>&1
+check "igbinary is installed the same way" "$(tr '\n' ';' < "${WORK}/soap-calls")" \
+  "apt-get php8.4-igbinary;systemctl reload php8.4-fpm;apt-get php8.5-igbinary;systemctl reload php8.5-fpm;"
 unset -f get_installed_php_versions dpkg-query apt-get systemctl run_soap_upgrade
 
 echo "migrate_php_fpm_oom_policy"

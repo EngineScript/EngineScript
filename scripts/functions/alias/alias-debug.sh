@@ -223,19 +223,18 @@ resolve_auto_update_settings
 AUTO_UPDATE_STATE_DIR="$(auto_update_dir)"
 debug_print "| Part | Switch | Last automatic update | Waiting | Failed |" "| Part | Switch | Last automatic update | Waiting | Failed |"
 debug_print "|------|--------|-----------------------|---------|--------|" "|------|--------|-----------------------|---------|--------|"
-for auto_part in nginx php mariadb; do
-    auto_setting="AUTO_UPDATE_${auto_part^^}"
-    auto_switch="${!auto_setting}"
-    if auto_update_paused "${auto_part}"; then
-        auto_switch="${auto_switch} (paused by EngineScript)"
-    fi
-    auto_last="$(cat "${AUTO_UPDATE_STATE_DIR}/${auto_part}.last" 2> /dev/null)"
-    # The waiting release, with the day the server first saw it
-    auto_waiting="$(paste -sd' ' "${AUTO_UPDATE_STATE_DIR}/${auto_part}.pending" 2> /dev/null)"
-    auto_failed="$(cat "${AUTO_UPDATE_STATE_DIR}/${auto_part}.failed" 2> /dev/null)"
-    debug_print "${auto_part} | ${auto_switch} | ${auto_last:-none} | ${auto_waiting:-none} | ${auto_failed:-none}" \
-        "| ${auto_part} | \`${auto_switch}\` | ${auto_last:-none} | ${auto_waiting:-none} | ${auto_failed:-none} |"
-done
+auto_part="nginx"
+auto_setting="AUTO_UPDATE_${auto_part^^}"
+auto_switch="${!auto_setting}"
+if auto_update_paused "${auto_part}"; then
+    auto_switch="${auto_switch} (paused by EngineScript)"
+fi
+auto_last="$(cat "${AUTO_UPDATE_STATE_DIR}/${auto_part}.last" 2> /dev/null)"
+# The waiting release, with the day the server first saw it
+auto_waiting="$(paste -sd' ' "${AUTO_UPDATE_STATE_DIR}/${auto_part}.pending" 2> /dev/null)"
+auto_failed="$(cat "${AUTO_UPDATE_STATE_DIR}/${auto_part}.failed" 2> /dev/null)"
+debug_print "${auto_part} | ${auto_switch} | ${auto_last:-none} | ${auto_waiting:-none} | ${auto_failed:-none}" \
+    "| ${auto_part} | \`${auto_switch}\` | ${auto_last:-none} | ${auto_waiting:-none} | ${auto_failed:-none} |"
 
 # Software Versions
 debug_print "\n## Software Versions\n" "\n## Software Versions\n"
@@ -279,6 +278,25 @@ debug_print "#### NGINX Security Properties\n" "#### NGINX Security Properties\n
 debug_print "\`\`\`json" "\`\`\`json"
 debug_print "$(checksec --format=json --file=/usr/sbin/nginx --extended | jq -r)" "$(checksec --format=json --file=/usr/sbin/nginx --extended | jq -r)"
 debug_print "\`\`\`\n" "\`\`\`\n"
+
+# Post-quantum key exchange: what this server negotiates (a local test with the OpenSSL client
+# the Nginx build compiled), and what Cloudflare used for recent requests to the admin sites
+debug_print "#### Post-Quantum Key Exchange\n" "#### Post-Quantum Key Exchange\n"
+debug_print "| Check | Result |" "| Check | Result |"
+debug_print "|-------|--------|" "|-------|--------|"
+PQ_SITES=()
+mapfile -t PQ_SITES < <(SITES=(); es_sites; printf '%s\n' "${SITES[@]}")
+if [[ -n "${PQ_SITES[0]:-}" ]]; then
+  debug_print "Client offering only X25519MLKEM768 | $(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519MLKEM768)" \
+    "| Client offering only X25519MLKEM768 (${PQ_SITES[0]}) | \`$(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519MLKEM768)\` |"
+  debug_print "Client sending X25519 first, also offering X25519MLKEM768 | $(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519:X25519MLKEM768)" \
+    "| Client sending X25519 first, also offering X25519MLKEM768 | \`$(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519:X25519MLKEM768)\` |"
+else
+  debug_print "Local test | no site yet" "| Local test | no site yet |"
+fi
+PQ_COUNTS="$(key_exchange_counts /var/log/domains/admin.*-nginx-access.log | head -n 5 | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $2, $1 }')"
+debug_print "Cloudflare's recent requests to the admin sites | ${PQ_COUNTS:-none logged yet}" \
+  "| Cloudflare's recent requests to the admin sites (key exchange, requests) | \`${PQ_COUNTS:-none logged yet}\` |"
 
 # PHP Details
 debug_print "\n### PHP Configuration\n" "\n### PHP Configuration\n"

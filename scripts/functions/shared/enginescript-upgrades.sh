@@ -203,7 +203,9 @@ function remove_site_list_variable_sources() {
 # Redis Object Cache serializes with it (WP_REDIS_IGBINARY). Existing servers only have it as a
 # dependency of php-redis, marked automatically installed, so apt autoremove would remove it if
 # php-redis ever stopped requiring it. Installing it by name marks it manually installed, and
-# adds it where it is missing (then PHP-FPM reloads to load the extension).
+# adds it where it is missing (then PHP-FPM reloads to load the extension). apt can update the
+# rest of PHP with it, so dpkg is told to keep EngineScript's configuration files: a scheduled
+# update has nobody to answer its question.
 function ensure_php_igbinary() {
     local ver failures=0
     while IFS= read -r ver; do
@@ -213,7 +215,8 @@ function ensure_php_igbinary() {
             continue
         fi
         echo "Installing php${ver}-igbinary..."
-        if apt-get install -y -qq "php${ver}-igbinary" > /dev/null; then
+        if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "php${ver}-igbinary" > /dev/null; then
             if systemctl is-active --quiet "php${ver}-fpm"; then
                 systemctl reload "php${ver}-fpm"
             fi
@@ -274,6 +277,165 @@ function migrate_nginx_feed_cookies() {
     fi
     rm -f "${backup}"
     systemctl reload nginx
+}
+
+
+# ----------------------------------------------------------------
+# Nginx: responses to requests with an Authorization header are never cached
+#
+# API tools and custom code can use the header to choose what a response shows, and a cached
+# copy could then reach another visitor. This adds the $es_http_authorization map to
+# map-cache.conf, below the $es_no_cache_setcookie map, and the variable to fastcgi_cache_bypass
+# and fastcgi_no_cache in nginx.conf. Then it tests the configuration and reloads Nginx. Copies
+# already in the cache stay until they expire; es.cache clears them.
+#
+# When either nginx.conf line is not EngineScript's own, or Nginx's test fails, both files stay
+# as they were and the upgrade fails, so it runs again on the next update. The next Nginx update
+# writes EngineScript's files over both (nginx-misc.sh), and the upgrade then finds the change
+# in place.
+function migrate_nginx_authorization_cache() {
+    local root="${ES_NGINX_ROOT:-/etc/nginx}"
+    local conf="${root}/nginx.conf" maps="${root}/globals/map-cache.conf" line
+    # shellcheck disable=SC2016  # Nginx variables, matched as text
+    local bypass='  fastcgi_cache_bypass $skip_cache;' store='  fastcgi_no_cache $skip_cache $es_no_cache_setcookie;'
+
+    [[ -f "${conf}" && -f "${maps}" ]] || return 0
+    # shellcheck disable=SC2016  # Nginx variables, matched as text
+    if grep -q '^ *fastcgi_cache_bypass .*\$es_http_authorization' "${conf}" \
+        && grep -q '^ *fastcgi_no_cache .*\$es_http_authorization' "${conf}" \
+        && grep -q '^map \$http_authorization \$es_http_authorization ' "${maps}"; then
+        return 0
+    fi
+    if [[ "$(grep -cxF -e "${bypass}" "${conf}")" != "1" || "$(grep -cxF -e "${store}" "${conf}")" != "1" ]]; then
+        echo "Error: the fastcgi_cache_bypass or fastcgi_no_cache line in ${conf} is not EngineScript's own, so nginx.conf and map-cache.conf were left unchanged. Add \$es_http_authorization to both lines and the map from EngineScript's map-cache.conf, or run Update Nginx, which writes EngineScript's files." >&2
+        return 1
+    fi
+
+    echo "Nginx: requests with an Authorization header skip the FastCGI cache..."
+    cp -p "${conf}" "${conf}.pre-authorization" || return 1
+    cp -p "${maps}" "${maps}.pre-authorization" || return 1
+
+    # shellcheck disable=SC2016  # Nginx variables, matched as text
+    if ! grep -q '^map \$http_authorization \$es_http_authorization ' "${maps}"; then
+        # Below the $es_no_cache_setcookie map, as in the current map-cache.conf; at the end when
+        # the file does not have that map
+        # shellcheck disable=SC2016  # Nginx variables, matched as text
+        line="$(awk '/^map \$upstream_http_set_cookie \$es_no_cache_setcookie / { inside = 1 } inside && /^}/ { print NR; exit }' "${maps}")"
+        {
+            if [[ -n "${line}" ]]; then
+                head -n "${line}" "${maps}.pre-authorization"
+            else
+                cat "${maps}.pre-authorization"
+            fi
+            cat << 'MAP'
+
+# Requests with an Authorization header skip the FastCGI cache and are never stored
+# Used by fastcgi_cache_bypass and fastcgi_no_cache (nginx.conf). API tools and custom code can
+# use the header to choose what a response shows, so a cached copy could reach someone else.
+# Any value counts, also "0"; an empty header does not.
+map $http_authorization $es_http_authorization {
+  default                                 1;
+  ""                                      0;
+}
+MAP
+            if [[ -n "${line}" ]]; then
+                tail -n "+$((line + 1))" "${maps}.pre-authorization"
+            fi
+        } > "${maps}"
+    fi
+
+    # Written into the file itself, which keeps its owner and mode
+    awk -v bypass="${bypass}" -v store="${store}" '
+        $0 == bypass { sub(/;$/, " $es_http_authorization;") }
+        $0 == store { sub(/;$/, " $es_http_authorization;") }
+        { print }
+    ' "${conf}.pre-authorization" > "${conf}"
+
+    if ! nginx -t > /dev/null 2>&1; then
+        mv -f "${conf}.pre-authorization" "${conf}"
+        mv -f "${maps}.pre-authorization" "${maps}"
+        echo "Error: nginx -t failed, so nginx.conf and map-cache.conf were put back: responses to requests with an Authorization header can still be cached. The next EngineScript update tries again." >&2
+        return 1
+    fi
+    rm -f "${conf}.pre-authorization" "${maps}.pre-authorization"
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}
+
+
+# ----------------------------------------------------------------
+# Nginx: post-quantum key exchange is preferred even when a client sends a classical key share
+#
+# "X25519MLKEM768:X25519:P-256:P-384" lets OpenSSL keep a client that sends an X25519 or P-256
+# key share first on that group, although it also offers X25519MLKEM768. The "/" in
+# "X25519MLKEM768/X25519:P-256:P-384" puts the post-quantum group in a preference group of its
+# own, so OpenSSL asks for its key share instead. The same groups are offered either way. The
+# line is in sslshared.conf and in the default server, admin.localhost.conf: Nginx takes this list
+# from the default server. nginx.conf's "main" log format also gets $ssl_curve (the key exchange
+# of each logged request; es.debug counts Cloudflare's), unless that line is not EngineScript's.
+#
+# When a key exchange line is not EngineScript's own, or Nginx's test fails, every file stays as
+# it was and the upgrade fails, so it runs again on the next update; the next Nginx update writes
+# EngineScript's files (nginx-misc.sh), and the upgrade then finds the change in place.
+function migrate_nginx_pq_preference() {
+    local root="${ES_NGINX_ROOT:-/etc/nginx}" file
+    local shared="${root}/ssl/sslshared.conf" default_server="${root}/admin/admin.localhost.conf" conf="${root}/nginx.conf"
+    local old='X25519MLKEM768:X25519:P-256:P-384' new='X25519MLKEM768/X25519:P-256:P-384'
+    # shellcheck disable=SC2016  # Nginx variables, matched as text
+    local old_log="  '\$ssl_protocol \$ssl_cipher';" new_log="  '\$ssl_protocol \$ssl_cipher \$ssl_curve';"
+    local -a changed=()
+
+    [[ -f "${shared}" && -f "${default_server}" ]] || return 0
+    for file in "${shared}" "${default_server}"; do
+        if grep -qE "^[[:space:]]*ssl_ecdh_curve ${new};$" "${file}"; then
+            continue
+        fi
+        if [[ "$(grep -cE "^[[:space:]]*ssl_ecdh_curve ${old};$" "${file}")" != "1" ]]; then
+            echo "Error: the ssl_ecdh_curve line in ${file} is not EngineScript's own, so no file was changed. Set \"ssl_ecdh_curve ${new};\" in sslshared.conf and admin.localhost.conf, or run Update Nginx, which writes EngineScript's files." >&2
+            return 1
+        fi
+        changed+=("${file}")
+    done
+    if [[ -f "${conf}" ]] && [[ "$(grep -cxF -e "${old_log}" "${conf}")" == "1" ]]; then
+        changed+=("${conf}")
+    fi
+    [[ "${#changed[@]}" -gt 0 ]] || return 0
+
+    echo "Nginx: preferring post-quantum key exchange (X25519MLKEM768)..."
+    for file in "${changed[@]}"; do
+        cp -p "${file}" "${file}.pre-pq" || return 1
+    done
+    for file in "${changed[@]}"; do
+        # Written into each file itself, which keeps its owner and mode
+        awk -v old="${old}" -v new="${new}" -v old_log="${old_log}" -v new_log="${new_log}" '
+            $0 == "# X25519MLKEM768 is a hybrid post-quantum key exchange (OpenSSL 3.5 or newer)" {
+                print "# X25519MLKEM768 is a hybrid post-quantum key exchange (OpenSSL 3.5 or newer). The \"/\" makes it"
+                print "# a group of its own that OpenSSL prefers over the classical ones, so a client that sends an X25519"
+                print "# or P-256 key share first but also offers X25519MLKEM768 is asked for that instead (one extra"
+                print "# round trip). Cloudflare and current browsers send it first. Admin.localhost.conf, the default"
+                print "# server, has the same line: Nginx takes this list from the default server."
+                next
+            }
+            $0 ~ "^[[:space:]]*ssl_ecdh_curve " && index($0, old ";") { sub(old, new) }
+            $0 == old_log { $0 = new_log }
+            { print }
+        ' "${file}.pre-pq" > "${file}"
+    done
+
+    if ! nginx -t > /dev/null 2>&1; then
+        for file in "${changed[@]}"; do
+            mv -f "${file}.pre-pq" "${file}"
+        done
+        echo "Error: nginx -t failed, so the Nginx files were put back. The next EngineScript update tries again." >&2
+        return 1
+    fi
+    for file in "${changed[@]}"; do
+        rm -f "${file}.pre-pq"
+    done
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
 }
 
 
@@ -367,14 +529,17 @@ function migrate_nginx_redirects_uncached() {
 # and payment connectors call SOAP APIs (WooCommerce's FedEx rates, for example), and Site Health
 # asks for it. php.ini already holds its settings, and its WSDL cache folder already exists
 # (php-install.sh, set_php_permissions). This installs it for each installed PHP version and
-# reloads that version's PHP-FPM, so the sites can use it.
+# reloads that version's PHP-FPM, so the sites can use it. PHP's packages must all be the same
+# build, so apt can update the rest of PHP with it. As for igbinary, dpkg is told to keep
+# EngineScript's configuration files.
 function ensure_php_soap() {
     local ver failures=0
     while IFS= read -r ver; do
         [[ -n "${ver}" ]] || continue
         package_is_installed "php${ver}-soap" && continue
         echo "Installing php${ver}-soap..."
-        if apt-get install -y -qq "php${ver}-soap" > /dev/null; then
+        if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "php${ver}-soap" > /dev/null; then
             if systemctl is-active --quiet "php${ver}-fpm"; then
                 systemctl reload "php${ver}-fpm"
             fi
@@ -589,50 +754,29 @@ function install_fail2ban() {
 # ----------------------------------------------------------------
 # Add the automatic software update options to the install options file
 #
-# Options files written before AUTO_UPDATE_NGINX, AUTO_UPDATE_PHP, and AUTO_UPDATE_MARIADB
-# existed have none of them, and a missing option is on (resolve_auto_update_settings). Writing
+# Options files written before AUTO_UPDATE_NGINX existed do not have it, and a missing option is on (resolve_auto_update_settings). Writing
 # them into the file, below ENGINESCRIPT_AUTO_UPDATE, shows the admin that they exist and where
 # to switch them off. A new release waits a day before it is installed, so the note sent here
 # reaches the admin before the first automatic update. Options already in the file are kept.
 function add_auto_update_options() {
     local options_file="${ENGINESCRIPT_INSTALL_OPTIONS_FILE:-/home/EngineScript/enginescript-install-options.txt}"
-    local name block
+    local block
 
-    if [[ ! -f "${options_file}" ]]; then
+    if [[ ! -f "${options_file}" ]] || grep -q '^AUTO_UPDATE_NGINX=' "${options_file}"; then
         return 0
     fi
     block="$(mktemp)" || return 1
-    for name in AUTO_UPDATE_NGINX AUTO_UPDATE_PHP AUTO_UPDATE_MARIADB; do
-        if grep -q "^${name}=" "${options_file}"; then
-            continue
-        fi
-        case "${name}" in
-            AUTO_UPDATE_NGINX) echo "# Nginx: rebuilt when Nginx, OpenSSL, PCRE2, or zlib has a new release (sites keep serving throughout)" ;;
-            AUTO_UPDATE_PHP) echo "# PHP: patch releases of the installed version only. Switching to a new version is never automatic." ;;
-            AUTO_UPDATE_MARIADB) echo "# MariaDB: patch releases of the installed series only. Every database is backed up first. MariaDB restarts." ;;
-            *) ;;
-        esac
-        echo "${name}=1"
-    done > "${block}"
-    if [[ ! -s "${block}" ]]; then
-        rm -f "${block}"
-        return 0
-    fi
 
     echo "Adding the automatic software update options to ${options_file}..."
     {
         echo ""
         echo "## Automatic Software Updates (Recommended) ##"
-        echo "# Installs new releases of Nginx, PHP, and MariaDB about a day after EngineScript has tested"
+        echo "# Installs new releases of Nginx about a day after EngineScript has tested"
         echo "# and released them. Each update backs up first and checks that your sites still work."
         echo "# These need ENGINESCRIPT_AUTO_UPDATE=1. 0 = disabled, 1 = enabled"
-        cat "${block}"
-    } > "${block}.new"
-    # shellcheck disable=SC2181  # the status of the block above, which is too long for an if
-    if [[ $? -ne 0 ]] || ! mv -f "${block}.new" "${block}"; then
-        rm -f "${block}" "${block}.new"
-        return 1
-    fi
+        echo "# Nginx: rebuilt when Nginx, OpenSSL, PCRE2, or zlib has a new release (sites keep serving throughout)"
+        echo "AUTO_UPDATE_NGINX=1"
+    } > "${block}" || { rm -f "${block}"; return 1; }
 
     if grep -q '^ENGINESCRIPT_AUTO_UPDATE=' "${options_file}"; then
         sed -i "/^ENGINESCRIPT_AUTO_UPDATE=/r ${block}" "${options_file}" || { rm -f "${block}"; return 1; }
@@ -641,7 +785,50 @@ function add_auto_update_options() {
     fi
     rm -f "${block}"
 
-    notify_admin "Server: ${IP_ADDRESS:-}" "EngineScript now installs new Nginx, PHP patch, and MariaDB patch releases automatically, about a day after each is released, with a backup and checks first. To switch any of them off, run es.config and set AUTO_UPDATE_NGINX, AUTO_UPDATE_PHP, or AUTO_UPDATE_MARIADB to 0." || true
+    notify_admin "Server: ${IP_ADDRESS:-}" "EngineScript now installs new Nginx releases automatically, about a day after each is released, with a backup and checks first. To switch this off, run es.config and set AUTO_UPDATE_NGINX to 0." || true
+}
+
+
+# ----------------------------------------------------------------
+# Remove AUTO_UPDATE_PHP and AUTO_UPDATE_MARIADB from the install options file
+#
+# PHP's and MariaDB's patch releases come through apt. This removes the options with their
+# comments, and the records of their updates. Servers that had one of them on get a note,
+# because that software no longer updates by itself there.
+function remove_apt_auto_update_options() {
+    local options_file="${ENGINESCRIPT_INSTALL_OPTIONS_FILE:-/home/EngineScript/enginescript-install-options.txt}"
+    local state_dir="${ES_AUTO_UPDATE_DIR:-/var/lib/enginescript/auto-update}" name part was_on=()
+
+    for part in php mariadb; do
+        rm -f "${state_dir}/${part}.pending" "${state_dir}/${part}.failed" "${state_dir}/${part}.last"
+    done
+    if [[ ! -f "${options_file}" ]] || ! grep -qE '^AUTO_UPDATE_(PHP|MARIADB)=' "${options_file}"; then
+        return 0
+    fi
+    if [[ "${ENGINESCRIPT_AUTO_UPDATE:-0}" == "1" ]]; then
+        for name in PHP MariaDB; do
+            if grep -q "^AUTO_UPDATE_${name^^}=" "${options_file}" \
+                && ! grep -qE "^AUTO_UPDATE_${name^^}=[\"']?0" "${options_file}"; then
+                was_on+=("${name}")
+            fi
+        done
+    fi
+
+    echo "Removing AUTO_UPDATE_PHP and AUTO_UPDATE_MARIADB from ${options_file}..."
+    sed -i \
+        -e '/^# PHP: patch releases of the installed version only/d' \
+        -e '/^# Switching to a new version (8\.5 to 8\.6) is never automatic\.$/d' \
+        -e '/^# MariaDB: patch releases of the installed series only/d' \
+        -e '/^# to 11\.8\.10 on a server that keeps the previous series)\. A new series is never automatic\.$/d' \
+        -e '/^# Every database is backed up first\. MariaDB restarts (a few seconds without a database)\.$/d' \
+        -e '/^AUTO_UPDATE_PHP=/d' \
+        -e '/^AUTO_UPDATE_MARIADB=/d' \
+        -e 's/^# Installs new releases of Nginx, PHP, and MariaDB about/# Installs new releases of Nginx about/' \
+        "${options_file}" || return 1
+
+    if [[ ${#was_on[@]} -gt 0 ]]; then
+        notify_admin "Server: ${IP_ADDRESS:-}" "EngineScript no longer installs patch releases of ${was_on[*]} automatically. Install them, with their security fixes, with es.menu > Update Software > Update Ubuntu Software, or with apt." || true
+    fi
 }
 
 

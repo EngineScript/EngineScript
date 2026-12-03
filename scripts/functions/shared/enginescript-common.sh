@@ -932,6 +932,50 @@ function for_each_site() {
 
 
 # ----------------------------------------------------------------
+# Post-quantum key exchange (es.debug)
+#
+# Print how many requests in Nginx access logs (the "main" format, which ends with
+# "$http_cf_ray $ssl_protocol $ssl_cipher $ssl_curve") reached this server over each key exchange,
+# counting only requests that carry Cloudflare's CF-Ray header: "<count> <key exchange>", most
+# used first. Lines from before $ssl_curve was logged are left out.
+# Usage: key_exchange_counts <access log>...
+function key_exchange_counts() {
+    local file
+    for file in "$@"; do
+        [[ -r "${file}" ]] && tail -n 2000 "${file}"
+    done | awk '
+        NF >= 4 && $(NF - 2) ~ /^TLSv1\.[23]$/ && $(NF - 3) != "" && $(NF - 3) != "-" && $(NF - 3) !~ /"$/ && $NF != "" {
+            count[$NF]++
+        }
+        END { for (k in count) print count[k], k }
+    ' | LC_ALL=C sort -k1,1nr -k2,2
+}
+
+# Print the key exchange this server negotiates with a client that offers <groups> over TLS 1.3
+# (an OpenSSL -groups list; the first group gets the key share), or "failed". Uses the OpenSSL
+# client the Nginx build compiled (OPENSSL_VER), since Ubuntu's own is too old on 24.04.
+# ES_OPENSSL_CLIENT overrides the client for tests.
+# Usage: nginx_key_exchange_probe <server name> <groups>
+function nginx_key_exchange_probe() {
+    local name="$1" groups="$2" client output
+    client="${ES_OPENSSL_CLIENT:-/usr/src/openssl-${OPENSSL_VER:-}/.openssl/bin/openssl}"
+    [[ -x "${client}" ]] || { echo "failed"; return 1; }
+    output="$(echo | timeout 10 "${client}" s_client -connect 127.0.0.1:443 -servername "${name}" -tls1_3 -groups "${groups}" 2>&1)"
+    if [[ "${output}" =~ Negotiated\ TLS1\.3\ group:\ ([A-Za-z0-9_-]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    # A classical key exchange: "Peer Temp Key: X25519, 253 bits" or "ECDH, prime256v1, 256 bits"
+    elif [[ "${output}" =~ Peer\ Temp\ Key:\ ECDH,\ ([A-Za-z0-9_-]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    elif [[ "${output}" =~ Peer\ Temp\ Key:\ ([A-Za-z0-9_-]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    else
+        echo "failed"
+        return 1
+    fi
+}
+
+
+# ----------------------------------------------------------------
 # Install or update EngineScript's own plugins (Site Exporter and Site Optimizer, at the versions
 # in enginescript-variables.txt) in one or more sites, when INSTALL_ENGINESCRIPT_PLUGINS=1. Each
 # zip is downloaded and checked once. It is extracted beside the plugin's folder, which is then
@@ -1070,6 +1114,55 @@ function apt_update_with_retry() {
     done
     echo "Error: apt could not refresh its package lists after ${attempts} attempts. A package mirror is probably down or partway through an update; apt's errors above name it. Wait a few minutes, then try again." >&2
     return 1
+}
+
+
+# ----------------------------------------------------------------
+# Point MariaDB's apt repository to the installed series, so apt can update its patch releases
+#
+# MariaDB is installed from the repository of one release (.../mariadb-server/12.3.4/), so that a
+# new server gets exactly MARIADB_VER. That repository never has another release. The one of the
+# series (.../mariadb-server/12.3/) has its new patch releases, and no other series.
+#
+# The end of es.install, Update MariaDB, and every EngineScript update run this. It changes only
+# an address that names a release of the installed series: with another series, an apt upgrade
+# would move the server to it. apt must be able to read the new address, or the old one is put
+# back. ES_APT_SOURCES_DIR overrides the folder for tests.
+function use_mariadb_series_repository() {
+    local sources_dir="${ES_APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
+    local version series file backup status=0
+
+    version="$(dpkg-query -W -f='${Version}' mariadb-server 2> /dev/null)"
+    if [[ ! "${version}" =~ ^([0-9]+:)?([0-9]+\.[0-9]+)\.[0-9]+ ]]; then
+        return 0
+    fi
+    series="${BASH_REMATCH[2]}"
+
+    for file in "${sources_dir}/mariadb.sources" "${sources_dir}/mariadb.list"; do
+        if [[ ! -f "${file}" ]] || ! grep -qE '/mariadb-server/[0-9]+[.][0-9]+[.][0-9]+/' "${file}"; then
+            continue
+        fi
+        if grep -oE '/mariadb-server/[0-9]+[.][0-9]+[.][0-9]+/' "${file}" | grep -qvF "/mariadb-server/${series}."; then
+            echo "Error: ${file} is for another MariaDB series than the installed ${series}; it was not changed." >&2
+            status=1
+            continue
+        fi
+
+        # The copy is not kept beside the file: apt reads that folder
+        backup="$(mktemp)" || return 1
+        cp -p "${file}" "${backup}" || return 1
+        sed -i -E 's#(/mariadb-server/[0-9]+[.][0-9]+)[.][0-9]+/#\1/#g' "${file}"
+        if apt-get update -qq --error-on=any -o Dir::Etc::sourcelist="${file}" \
+            -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 > /dev/null; then
+            echo "MariaDB's patch releases (${series}.x) now come through apt."
+        else
+            cp -p "${backup}" "${file}"
+            echo "Error: apt could not read MariaDB's ${series} repository, so ${file} was not changed. The next EngineScript update tries again." >&2
+            status=1
+        fi
+        rm -f "${backup}"
+    done
+    return "${status}"
 }
 
 
@@ -2313,8 +2406,6 @@ ENGINESCRIPT_SETTING_NAMES=(
     "UBUNTU_PRO_EDGE"
     "ENGINESCRIPT_AUTO_UPDATE"
     "AUTO_UPDATE_NGINX"
-    "AUTO_UPDATE_PHP"
-    "AUTO_UPDATE_MARIADB"
     "TEST_MODE"
 )
 ENGINESCRIPT_CREDENTIAL_NAMES=(
@@ -2404,15 +2495,20 @@ function git_clone_fresh() {
 
 
 # ----------------------------------------------------------------
+# True when a Pushbullet token is set, so notify_admin sends its notes
+function notify_admin_is_on() {
+    [[ -n "${PUSHBULLET_TOKEN:-}" && "${PUSHBULLET_TOKEN}" != "PLACEHOLDER" ]]
+}
+
+
+# ----------------------------------------------------------------
 # Send a note to the admin through Pushbullet, when a token is set
 # The token goes in on standard input: command-line arguments are visible to every user.
 # Usage: notify_admin "Title" "Message"
 function notify_admin() {
     local title="$1" message="$2"
 
-    if [[ -z "${PUSHBULLET_TOKEN:-}" || "${PUSHBULLET_TOKEN}" == "PLACEHOLDER" ]]; then
-        return 0
-    fi
+    notify_admin_is_on || return 0
     printf 'user = "%s:"\n' "${PUSHBULLET_TOKEN}" | curl -fsS --proto '=https' --max-time 30 -K - -o /dev/null \
         https://api.pushbullet.com/v2/pushes -d type=note --data-urlencode "title=${title}" --data-urlencode "body=${message}"
 }

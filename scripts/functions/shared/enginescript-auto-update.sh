@@ -7,14 +7,14 @@
 # License:      GPL v3.0
 #----------------------------------------------------------------------------------
 # Automatic Software Updates
-# The decisions software-auto-update.sh makes for Nginx, PHP, and MariaDB: whether a part is
+# The decisions software-auto-update.sh makes for Nginx: whether a part is
 # switched on, whether the server is behind, and whether a new release has waited long enough.
 # Loaded after enginescript-common.sh. scripts/ci/test-auto-update.sh tests these functions.
 #----------------------------------------------------------------------------------
 
 # ----------------------------------------------------------------
 # State, in /var/lib/enginescript/auto-update (only root can write to it; ES_AUTO_UPDATE_DIR
-# overrides the folder for tests). For each part (nginx, php, mariadb):
+# overrides the folder for tests). For each part (nginx):
 #   <part>.pending   the release waiting to be installed, and the day the server first saw it
 #   <part>.failed    the release whose automatic update failed (not tried again)
 #   <part>.last      the last automatic update: day, result, and release
@@ -27,20 +27,17 @@ function auto_update_dir() {
 # ----------------------------------------------------------------
 # Resolve the automatic update settings
 #
-# The install options set AUTO_UPDATE_NGINX, AUTO_UPDATE_PHP, and AUTO_UPDATE_MARIADB (0 | 1).
+# The install options set AUTO_UPDATE_NGINX (0 | 1). PHP's and MariaDB's patch releases come
+# through apt; Nginx is compiled on the server, so apt cannot update it.
 # Options files written before these settings existed have none of them: a missing setting is
 # on, and so is any value other than 0. AUTO_UPDATE_DELAY_DAYS (enginescript-variables.txt) is
 # the number of days a new release waits on a server before it is installed.
 function resolve_auto_update_settings() {
-    local setting
-
-    for setting in AUTO_UPDATE_NGINX AUTO_UPDATE_PHP AUTO_UPDATE_MARIADB; do
-        if [[ "${!setting:-1}" == "0" ]]; then
-            printf -v "${setting}" '%s' 0
-        else
-            printf -v "${setting}" '%s' 1
-        fi
-    done
+    if [[ "${AUTO_UPDATE_NGINX:-1}" == "0" ]]; then
+        AUTO_UPDATE_NGINX=0
+    else
+        AUTO_UPDATE_NGINX=1
+    fi
     if [[ ! "${AUTO_UPDATE_DELAY_DAYS:-}" =~ ^[0-9]+$ ]]; then
         AUTO_UPDATE_DELAY_DAYS=1
     fi
@@ -50,7 +47,7 @@ function resolve_auto_update_settings() {
 # ----------------------------------------------------------------
 # True when the maintainer paused a part's automatic updates (AUTO_UPDATE_PAUSED in
 # enginescript-variables.txt names the parts, or "all")
-# Usage: auto_update_paused <nginx|php|mariadb>
+# Usage: auto_update_paused <nginx>
 function auto_update_paused() {
     local part="$1" name
 
@@ -66,7 +63,7 @@ function auto_update_paused() {
 # ----------------------------------------------------------------
 # True when a part's automatic updates are switched on in the install options
 # (after resolve_auto_update_settings)
-# Usage: auto_update_enabled <nginx|php|mariadb>
+# Usage: auto_update_enabled <nginx>
 function auto_update_enabled() {
     local setting="AUTO_UPDATE_${1^^}"
 
@@ -207,8 +204,10 @@ function nginx_auto_update_target() {
 
 
 # ----------------------------------------------------------------
-# Send the admin a note once: a note already sent with the same value is not sent again
-# (the newest supported PHP version, the MariaDB series EngineScript installs)
+# Send the admin a note once: a note already sent with the same value is not sent again.
+# The values are the newest supported PHP version and the MariaDB series EngineScript installs.
+# Without a Pushbullet token nothing is sent, so nothing is recorded either: a server that gets a
+# token later still gets the note.
 # Usage: auto_update_notice_once <name> "<value>" "<message>"
 function auto_update_notice_once() {
     local name="$1" value="$2" message="$3" dir
@@ -217,6 +216,7 @@ function auto_update_notice_once() {
     if [[ -f "${dir}/${name}.notified" && "$(< "${dir}/${name}.notified")" == "${value}" ]]; then
         return 0
     fi
+    notify_admin_is_on || return 0
     echo "Notice: ${message}"
     notify_admin "Server: ${IP_ADDRESS:-}" "${message}" || return 1
     mkdir -p "${dir}" || return 1
@@ -236,46 +236,8 @@ function mariadb_installed_version() {
 
 
 # ----------------------------------------------------------------
-# Print the release of a MariaDB series EngineScript updates (MARIADB_VER, or MARIADB_PREV_VER for
-# the previous series), or nothing when it updates no release of that series
-# Usage: mariadb_series_release <series, such as 11.8>
-function mariadb_series_release() {
-    local series="$1" release
-    for release in "${MARIADB_VER:-}" "${MARIADB_PREV_VER:-}"; do
-        if [[ -n "${release}" && "${release%.*}" == "${series}" ]]; then
-            echo "${release}"
-            return 0
-        fi
-    done
-}
-
-
-# ----------------------------------------------------------------
-# Print the MariaDB release to update to, or nothing
-#
-# Only a newer patch release of the installed series: MARIADB_VER's series, or the previous
-# series in MARIADB_PREV_VER, which servers that still run it keep getting. A new series changes
-# how MariaDB behaves and stays a step the admin takes (es.menu > Update Software > Update MariaDB).
-# Nothing is printed when MariaDB is not installed, when its series is neither of the two, or when
-# it is already at (or newer than) its series' release.
-function mariadb_auto_update_target() {
-    local installed release
-    installed="$(mariadb_installed_version)"
-    [[ -n "${installed}" ]] || return 0
-    release="$(mariadb_series_release "${installed%.*}")"
-
-    if [[ -z "${release}" || "${installed}" == "${release}" ]]; then
-        return 0
-    fi
-    if [[ "$(printf '%s\n' "${installed}" "${release}" | sort -V | tail -n 1)" == "${release}" ]]; then
-        echo "${release}"
-    fi
-}
-
-
-# ----------------------------------------------------------------
 # Print MARIADB_VER when it is a newer series than the installed one (for a one-time note). A
-# server on the previous series gets the note too: it keeps getting patch releases, but moving to
+# server on the previous series gets the note too: apt updates its patch releases, but moving to
 # the new series is the admin's step.
 function mariadb_newer_series() {
     local installed
@@ -287,58 +249,6 @@ function mariadb_newer_series() {
     if [[ "$(printf '%s\n' "${installed%.*}" "${MARIADB_VER%.*}" | sort -V | tail -n 1)" == "${MARIADB_VER%.*}" ]]; then
         echo "${MARIADB_VER}"
     fi
-}
-
-
-# ----------------------------------------------------------------
-# Print the build EngineScript tested for a PHP version (PHP_TESTED_BUILDS in
-# enginescript-variables.txt, entries "8.5=8.5.12-1+0~20261021.27"), or nothing
-# Usage: php_tested_build <version>
-function php_tested_build() {
-    local version="$1" entry
-
-    for entry in "${PHP_TESTED_BUILDS[@]}"; do
-        if [[ "${entry%%=*}" == "${version}" ]]; then
-            echo "${entry#*=}"
-            return 0
-        fi
-    done
-}
-
-
-# ----------------------------------------------------------------
-# Print a Sury package version without its Ubuntu part:
-# 8.5.12-1+0~20261021.27+ubuntu26.04~1.gbp1a3e8a becomes 8.5.12-1+0~20261021.27, the same build
-# on every Ubuntu release
-# Usage: php_build_of "<package version>"
-function php_build_of() {
-    echo "${1%%+ubuntu*}"
-}
-
-
-# ----------------------------------------------------------------
-# Print the PHP build to update to, or nothing
-#
-# Only a patch release of the installed version (8.5.x), and only the build EngineScript
-# tested: the packages come from the Sury repository, which keeps only its newest build, so a
-# server cannot install the tested build once Sury has published a newer one. It waits until
-# that one is tested too. Reads the candidate from apt-cache, so run apt-get update first.
-# Usage: php_auto_update_target <version>
-function php_auto_update_target() {
-    local ver="$1" installed candidate tested
-
-    installed="$(php_build_of "$(dpkg-query -W -f='${Version}' "php${ver}-fpm" 2> /dev/null)")"
-    candidate="$(php_build_of "$(apt-cache policy "php${ver}-fpm" 2> /dev/null | sed -n 's/^ *Candidate: //p')")"
-    tested="$(php_tested_build "${ver}")"
-
-    if [[ -z "${installed}" || -z "${candidate}" || "${candidate}" == "(none)" || "${candidate}" == "${installed}" ]]; then
-        return 0
-    fi
-    if [[ -z "${tested}" || "${candidate}" != "${tested}" ]]; then
-        echo "PHP ${ver}: Sury offers ${candidate}, which EngineScript has not tested yet (tested: ${tested:-none}); waiting." >&2
-        return 0
-    fi
-    echo "${candidate}"
 }
 
 

@@ -11,6 +11,9 @@ name: Script Checks
     paths:
       - 'setup.sh'
       - 'enginescript-variables.txt'
+      - 'notices.txt'
+      - 'README.md'
+      - '.github/scripts/update-readme-notices.sh'
       - 'scripts/**'
       - 'config/**'
       - '.github/workflows/script-checks.yml'
@@ -18,6 +21,9 @@ name: Script Checks
     paths:
       - 'setup.sh'
       - 'enginescript-variables.txt'
+      - 'notices.txt'
+      - 'README.md'
+      - '.github/scripts/update-readme-notices.sh'
       - 'scripts/**'
       - 'config/**'
       - '.github/workflows/script-checks.yml'
@@ -68,7 +74,10 @@ jobs:
           - config-review
           - debug-pause
           - install-state
+          - key-exchange
+          - mariadb-repository
           - nginx-unsafe-files
+          - notices
           - one-time-upgrades
           - php-package-lists
           - php-upload-progress

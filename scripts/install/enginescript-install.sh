@@ -227,6 +227,9 @@ echo ""
 
 # Verify all components completed successfully
 if check_installation_completion "true"; then
+    # Last, so the server keeps exactly MARIADB_VER until its owner updates it with apt
+    use_mariadb_series_repository || echo "Warning: MariaDB's repository still names one release. The next EngineScript update tries again." >&2
+
     echo "🎉 SUCCESS: EngineScript installation completed successfully!"
     echo "🎉 All required core components have been installed and verified."
     echo ""
