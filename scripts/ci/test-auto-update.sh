@@ -61,13 +61,16 @@ due() {
 }
 
 echo "Settings"
-unset AUTO_UPDATE_NGINX AUTO_UPDATE_PHP AUTO_UPDATE_MARIADB AUTO_UPDATE_DELAY_DAYS
+unset AUTO_UPDATE_NGINX AUTO_UPDATE_DELAY_DAYS
 resolve_auto_update_settings
-check "missing options are on, and the wait is one day" "${AUTO_UPDATE_NGINX}${AUTO_UPDATE_PHP}${AUTO_UPDATE_MARIADB}/${AUTO_UPDATE_DELAY_DAYS}" "111/1"
-AUTO_UPDATE_NGINX=0 AUTO_UPDATE_PHP="yes" AUTO_UPDATE_MARIADB="" AUTO_UPDATE_DELAY_DAYS="soon"
+check "a missing option is on, and the wait is one day" "${AUTO_UPDATE_NGINX}/${AUTO_UPDATE_DELAY_DAYS}" "1/1"
+AUTO_UPDATE_NGINX="yes" AUTO_UPDATE_DELAY_DAYS="soon"
 resolve_auto_update_settings
-check "only 0 switches a part off, and an invalid wait is one day" "${AUTO_UPDATE_NGINX}${AUTO_UPDATE_PHP}${AUTO_UPDATE_MARIADB}/${AUTO_UPDATE_DELAY_DAYS}" "011/1"
-check "auto_update_enabled follows the option" "$(auto_update_enabled nginx && echo on || echo off)/$(auto_update_enabled php && echo on || echo off)" "off/on"
+check "only 0 switches it off, and an invalid wait is one day" \
+  "${AUTO_UPDATE_NGINX}/${AUTO_UPDATE_DELAY_DAYS}/$(auto_update_enabled nginx && echo on || echo off)" "1/1/on"
+AUTO_UPDATE_NGINX=0
+resolve_auto_update_settings
+check "auto_update_enabled follows the option" "$(auto_update_enabled nginx && echo on || echo off)" "off"
 AUTO_UPDATE_DELAY_DAYS=3
 resolve_auto_update_settings
 check "a wait in days is kept" "${AUTO_UPDATE_DELAY_DAYS}" "3"
@@ -76,12 +79,13 @@ echo "Pause"
 AUTO_UPDATE_PAUSED=""
 check "nothing is paused by default" "$(auto_update_paused nginx && echo paused || echo running)" "running"
 AUTO_UPDATE_PAUSED="nginx mariadb"
-check "a named part is paused" "$(auto_update_paused nginx && echo paused || echo running)/$(auto_update_paused mariadb && echo paused || echo running)" "paused/paused"
-check "the other parts are not" "$(auto_update_paused php && echo paused || echo running)" "running"
-AUTO_UPDATE_PAUSED="php,nginx"
+check "named parts are paused" "$(auto_update_paused nginx && echo paused || echo running)/$(auto_update_paused mariadb && echo paused || echo running)" "paused/paused"
+AUTO_UPDATE_PAUSED="nginx"
+check "the other parts are not" "$(auto_update_paused mariadb && echo paused || echo running)" "running"
+AUTO_UPDATE_PAUSED="mariadb,nginx"
 check "commas separate parts too" "$(auto_update_paused nginx && echo paused || echo running)" "paused"
 AUTO_UPDATE_PAUSED="all"
-check "all pauses every part" "$(auto_update_paused php && echo paused || echo running)" "paused"
+check "all pauses every part" "$(auto_update_paused mariadb && echo paused || echo running)" "paused"
 AUTO_UPDATE_PAUSED=""
 
 echo "Waiting period"
@@ -95,7 +99,7 @@ check "and stays due after that" "$(due 2026-11-15 nginx "release-1")" "due"
 check "a newer release starts its own wait" "$(due 2026-11-15 nginx "release-2")" "wait"
 check "the newer release is due a day later" "$(due 2026-11-16 nginx "release-2")" "due"
 check "each part waits on its own" "$(due 2026-11-16 mariadb "11.8.9")" "wait"
-check "a wait across a month end counts days" "$(due 2026-11-30 php "8.5.2")/$(due 2026-12-01 php "8.5.2")" "wait/due"
+check "a wait across a month end counts days" "$(due 2026-11-30 mariadb "12.3.5")/$(due 2026-12-01 mariadb "12.3.5")" "wait/due"
 AUTO_UPDATE_DELAY_DAYS=3
 check "a three-day wait is not over after two days" "$(due 2026-11-17 nginx "release-2")" "wait"
 check "a three-day wait is over after three days" "$(due 2026-11-18 nginx "release-2")" "due"
@@ -176,61 +180,25 @@ check "nginx-install.sh records it" "$(grep -c '^record_nginx_build_fingerprint$
 # shellcheck disable=SC2016  # ${SCHEDULED} is text to find in the script, not a variable here
 check "only the scheduled EngineScript update starts the automatic updates" \
   "$(grep -B12 'software-auto-update.sh >>' "${REPO_ROOT}/scripts/update/enginescript-update.sh" | grep -c '^if \[\[ "${SCHEDULED}" == "1" \]\]; then$')" "1"
-for script in mariadb-update.sh php-patch-update.sh; do
-  check "${script} forgets the waiting and failed releases after a successful update" \
-    "$(grep -c "auto_update_clear \"$( [[ "${script}" == mariadb* ]] && echo mariadb || echo php)\"" "${REPO_ROOT}/scripts/update/${script}")" \
-    "$( [[ "${script}" == mariadb* ]] && echo 1 || echo 2)"
-done
-
-# dpkg-query and apt-cache stand-ins: the installed and offered versions in FAKE_INSTALLED and
-# FAKE_CANDIDATE (empty: not installed / not offered)
+# dpkg-query stand-in: the installed version is in FAKE_INSTALLED (empty: not installed)
 dpkg-query() { [[ -n "${FAKE_INSTALLED}" ]] && printf '%s' "${FAKE_INSTALLED}"; }
-apt-cache() { [[ -n "${FAKE_CANDIDATE}" ]] && printf 'php8.5-fpm:\n  Installed: %s\n  Candidate: %s\n' "${FAKE_INSTALLED}" "${FAKE_CANDIDATE}"; }
 
 echo "MariaDB"
 MARIADB_VER="12.3.4"
 MARIADB_PREV_VER="11.8.10"
-# Usage: mariadb_case <installed package version>: prints "<target>|<newer series>"
-mariadb_case() { FAKE_INSTALLED="$1"; echo "$(mariadb_auto_update_target)|$(mariadb_newer_series)"; }
+# Usage: mariadb_case <installed package version>: prints the newer series' release, or nothing
+mariadb_case() { FAKE_INSTALLED="$1"; mariadb_newer_series; }
 check "the installed version is read from the package version" "$(FAKE_INSTALLED="1:12.3.2+maria~ubu2604"; mariadb_installed_version)" "12.3.2"
-check "the release of MARIADB_VER's series" "$(mariadb_series_release 12.3)" "12.3.4"
-check "the release of the previous series" "$(mariadb_series_release 11.8)" "11.8.10"
-check "no release of another series" "$(mariadb_series_release 11.4)" ""
-check "an older patch release of the series is updated" "$(mariadb_case "1:12.3.2+maria~ubu2604")" "12.3.4|"
-check "the current release is up to date" "$(mariadb_case "1:12.3.4+maria~ubu2404")" "|"
-check "a patch release newer than MARIADB_VER is never downgraded" "$(mariadb_case "1:12.3.5+maria~ubu2604")" "|"
-check "the previous series gets its patch release, and a note about the new series" "$(mariadb_case "1:11.8.9+maria~ubu2604")" "11.8.10|12.3.4"
-check "the previous series at MARIADB_PREV_VER is up to date" "$(mariadb_case "1:11.8.10+maria~ubu2404")" "|12.3.4"
-check "a patch release newer than MARIADB_PREV_VER is never downgraded" "$(mariadb_case "1:11.8.11+maria~ubu2604")" "|12.3.4"
-check "an older series that is not the previous one is not updated, and gets a note" "$(mariadb_case "1:11.4.8+maria~ubu2404")" "|12.3.4"
-check "a newer series is not updated, and gets no note" "$(mariadb_case "1:13.0.1+maria~ubu2604")" "|"
-check "without MariaDB nothing happens" "$(mariadb_case "")" "|"
-MARIADB_PREV_VER=""
-check "without MARIADB_PREV_VER the previous series is not updated" "$(mariadb_case "1:11.8.9+maria~ubu2604")" "|12.3.4"
-MARIADB_PREV_VER="11.8.10"
+check "a patch release of the same series is not a newer series" "$(mariadb_case "1:12.3.2+maria~ubu2604")" ""
+check "nor is one that apt installed before EngineScript lists it" "$(mariadb_case "1:12.3.5+maria~ubu2604")" ""
+check "the previous series hears about the new one" "$(mariadb_case "1:11.8.10+maria~ubu2404")" "12.3.4"
+check "and so does an older one" "$(mariadb_case "1:11.4.8+maria~ubu2404")" "12.3.4"
+check "a newer series does not" "$(mariadb_case "1:13.0.1+maria~ubu2604")" ""
+check "without MariaDB nothing happens" "$(mariadb_case "")" ""
 
 echo "PHP"
-PHP_TESTED_BUILDS=("8.4=8.4.27-1+0~20261021.57" "8.5=8.5.12-1+0~20261021.27")
-check "the tested build of a version" "$(php_tested_build 8.5)" "8.5.12-1+0~20261021.27"
-check "a version without a tested build" "$(php_tested_build 8.3)" ""
-check "the Ubuntu part is left out of a build" "$(php_build_of "8.5.12-1+0~20261021.27+ubuntu26.04~1.gbp1a3e8a")" "8.5.12-1+0~20261021.27"
-# Usage: php_case <installed> <candidate>: the target, then whether a wait was reported
-php_case() {
-  local reason
-  FAKE_INSTALLED="$1" FAKE_CANDIDATE="$2"
-  reason="$(php_auto_update_target 8.5 2>&1 > /dev/null)"
-  echo "$(php_auto_update_target 8.5 2> /dev/null)|$([[ -n "${reason}" ]] && echo waits || echo quiet)"
-}
-check "the tested build is installed" "$(php_case "8.5.11-1+0~20260920.12+ubuntu26.04~1.gbp0a1b2c" "8.5.12-1+0~20261021.27+ubuntu26.04~1.gbp1a3e8a")" "8.5.12-1+0~20261021.27|quiet"
-check "the same tested build on Ubuntu 24.04" "$(php_case "8.5.11-1+0~20260920.12+ubuntu24.04~1.gbp0a1b2c" "8.5.12-1+0~20261021.27+ubuntu24.04~1.gbp1a3e8a")" "8.5.12-1+0~20261021.27|quiet"
-check "a build Sury published after the tested one waits" "$(php_case "8.5.12-1+0~20261021.27+ubuntu26.04~1.gbp1a3e8a" "8.5.13-1+0~20261118.30+ubuntu26.04~1.gbp9f8e7d")" "|waits"
-check "a rebuild of the same release that was not tested waits" "$(php_case "8.5.12-1+0~20261021.27+ubuntu26.04~1.gbp1a3e8a" "8.5.12-2+0~20261101.28+ubuntu26.04~1.gbp1111aa")" "|waits"
-check "the installed build is up to date" "$(php_case "8.5.12-1+0~20261021.27+ubuntu26.04~1.gbp1a3e8a" "8.5.12-1+0~20261021.27+ubuntu26.04~1.gbp1a3e8a")" "|quiet"
-check "without a candidate nothing happens" "$(php_case "8.5.12-1+0~20261021.27+ubuntu26.04~1.gbp1a3e8a" "")" "|quiet"
-check "a candidate of (none) is nothing to do" "$(php_case "8.5.12-1+0~20261021.27+ubuntu26.04~1.gbp1a3e8a" "(none)")" "|quiet"
-PHP_TESTED_BUILDS=()
-check "no tested build: the server waits" "$(php_case "8.5.11-1+0~20260920.12+ubuntu26.04~1.gbp0a1b2c" "8.5.12-1+0~20261021.27+ubuntu26.04~1.gbp1a3e8a")" "|waits"
-unset -f dpkg-query apt-cache
+# Patch releases come through apt; only a newer supported version is reported
+unset -f dpkg-query
 SUPPORTED_PHP_VERSIONS=("8.3" "8.4" "8.5")
 check "a newer supported version is reported" "$(php_newer_version 8.4)" "8.5"
 check "the newest version reports nothing" "$(php_newer_version 8.5)" ""
@@ -238,10 +206,21 @@ check "an unsupported newer version reports nothing" "$(php_newer_version 8.6)" 
 SUPPORTED_PHP_VERSIONS=("8.4" "8.5" "8.10")
 check "versions compare as numbers (8.10 after 8.5)" "$(php_newer_version 8.5)" "8.10"
 
+echo "Only Nginx updates automatically"
+check "software-auto-update.sh has no PHP or MariaDB update" \
+  "$(grep -cE 'update_part "(php|mariadb)"|part_is_on "(php|mariadb)"|mariadb-update[.]sh' "${REPO_ROOT}/scripts/update/software-auto-update.sh" || true)" "0"
+
 echo "One-time notes"
 NOTES=0
 notify_admin() { NOTES=$((NOTES + 1)); }
+for PUSHBULLET_TOKEN in "" "PLACEHOLDER"; do
+  auto_update_notice_once "php-version" "8.6" "PHP 8.6 is supported." > /dev/null
+  check "without a token (${PUSHBULLET_TOKEN:-empty}) no note is sent, and none is marked as sent" \
+    "${NOTES}:$([[ -e "${ES_AUTO_UPDATE_DIR}/php-version.notified" ]] && echo marked || echo unmarked)" "0:unmarked"
+done
+PUSHBULLET_TOKEN="o.notReal"
 auto_update_notice_once "php-version" "8.6" "PHP 8.6 is supported." > /dev/null
+check "with a token it is sent, also when it could not be before" "${NOTES}" "1"
 auto_update_notice_once "php-version" "8.6" "PHP 8.6 is supported." > /dev/null
 check "a note is sent once" "${NOTES}" "1"
 auto_update_notice_once "php-version" "8.7" "PHP 8.7 is supported." > /dev/null

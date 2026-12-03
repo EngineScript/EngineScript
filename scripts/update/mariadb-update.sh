@@ -10,7 +10,7 @@
 # EngineScript settings and shared functions
 source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh || { echo "Error: Failed to source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh" >&2; exit 1; }
 
-# The automatic update records (a successful update clears them)
+# mariadb_installed_version
 source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-auto-update.sh || { echo "Error: Failed to source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-auto-update.sh" >&2; exit 1; }
 
 
@@ -29,8 +29,13 @@ source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-auto-up
 # Package upgrades cannot be rolled back automatically; the dump from step 1 is kept for a
 # manual restore.
 #
-# The release installed: --version <release> (the automatic updates pass it; MARIADB_VER or
-# MARIADB_PREV_VER), otherwise MARIADB_VER. On a server that runs the previous series
+# Patch releases also come through apt, from the repository of the installed series. This script
+# is for moving to a new series, and applies EngineScript's current configuration. It never
+# installs an older release than the server has. However it ends, the repository is the
+# installed series' again (finish_repository).
+#
+# The release installed: --version <release> (MARIADB_VER or MARIADB_PREV_VER), otherwise
+# MARIADB_VER. On a server that runs the previous series
 # (MARIADB_PREV_VER's), the admin chooses between moving to MARIADB_VER and staying on that
 # series at MARIADB_PREV_VER. A move to an older series is refused.
 #
@@ -105,6 +110,21 @@ restore_previous_config() {
   fi
 }
 
+# Runs when the script ends, with any result, once it has changed the repository. After a move
+# to a new series that did not happen, the previous repository comes back: with the new one, a
+# later apt upgrade would make the move without a backup. Then the installed series' repository
+# replaces the one for a single release.
+finish_repository() {
+  local installed
+  installed="$(mariadb_installed_version)"
+  if [[ "${installed%.*}" != "${TARGET_VER%.*}" ]]; then
+    rm -f /etc/apt/sources.list.d/mariadb.list /etc/apt/sources.list.d/mariadb.sources
+    cp -p "${ROLLBACK_DIR}"/apt-sources/mariadb.* /etc/apt/sources.list.d/ 2> /dev/null
+    echo "MariaDB's previous package repository was put back." >&2
+  fi
+  use_mariadb_series_repository || true
+}
+
 # One update at a time (the lock is shared with es.update and the other software updates)
 acquire_lock "update" || exit 1
 
@@ -142,6 +162,13 @@ if [[ -n "${INSTALLED_VER}" && "${INSTALLED_VER%.*}" != "${TARGET_VER%.*}" \
   && "$(printf '%s\n' "${INSTALLED_VER%.*}" "${TARGET_VER%.*}" | sort -V | tail -n 1)" == "${INSTALLED_VER%.*}" ]]; then
   echo "Error: this server runs MariaDB ${INSTALLED_VER}, a newer series than ${TARGET_VER}. MariaDB cannot be moved back to an older series; nothing was changed." >&2
   exit 1
+fi
+# A newer patch release than EngineScript lists, from apt, is kept. Its own repository is used
+# below: MariaDB's has priority 1000 in apt, which allows an older release.
+if [[ -n "${INSTALLED_VER}" && "${INSTALLED_VER}" != "${TARGET_VER}" && "${INSTALLED_VER%.*}" == "${TARGET_VER%.*}" \
+  && "$(printf '%s\n' "${INSTALLED_VER}" "${TARGET_VER}" | sort -V | tail -n 1)" == "${INSTALLED_VER}" ]]; then
+  echo "This server has MariaDB ${INSTALLED_VER}, which is newer than ${TARGET_VER}. It is kept, and only the configuration is updated."
+  TARGET_VER="${INSTALLED_VER}"
 fi
 echo "Updating MariaDB ${INSTALLED_VER:-(not installed)} to ${TARGET_VER}."
 
@@ -224,6 +251,7 @@ if ! bash "${REPO_SETUP}" --mariadb-server-version="${TARGET_VER}" --skip-maxsca
   exit 1
 fi
 rm -f "${REPO_SETUP}"
+trap finish_repository EXIT
 print_last_errors
 debug_pause "MariaDB Repository"
 
@@ -310,6 +338,5 @@ if dpkg-query -W -f='${Status}' galera-4 2> /dev/null | grep -q 'ok installed' \
 fi
 
 set_install_state "MARIADB" "1"
-auto_update_clear "mariadb"
 
 mariadbd --verbose --help 2>/dev/null | sed -n '/^Variables (--variable-name=value)/,$p'

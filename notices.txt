@@ -1,0 +1,14 @@
+# The README's Current Notices. Every notice ends by itself 60 days after its date, and the daily
+# version check then removes it. Nothing on a server reads this file.
+#
+# Use one only when server owners need to know something they would miss in the changelog. Do not
+# use it for news, features, or anything that is fixed without them.
+#
+# One notice per line, the most urgent first: level|date|message
+#   level    ACTION (the owner has to do something), WARNING (something to know soon), or
+#            AVAILABLE (a new version to try before it becomes the default)
+#   date     the day it is published (YYYY-MM-DD)
+#   message  one line of Markdown without "|" or HTML, 300 characters at most
+#
+# After a change, run: bash .github/scripts/update-readme-notices.sh
+ACTION|2026-12-01|PHP and MariaDB patch releases, including security fixes, are no longer installed automatically. Install them regularly with `es.menu` > Update Software > Update Ubuntu Software, or with `apt update` and `apt upgrade`.
