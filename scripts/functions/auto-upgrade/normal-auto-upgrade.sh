@@ -72,6 +72,8 @@ ONE_TIME_UPGRADES=(
   ensure_php_soap
   # Nginx: cached feeds and sitemaps never hand one visitor's cookie to another (security)
   migrate_nginx_feed_cookies
+  # Install options: PHP's and MariaDB's patch releases come through apt, so their options are gone
+  remove_apt_auto_update_options
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then

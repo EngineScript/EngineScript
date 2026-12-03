@@ -244,27 +244,96 @@ echo "add_auto_update_options"
 NOTES=0
 notify_admin() { NOTES=$((NOTES + 1)); }
 # An options file from before the automatic software updates
-sed '/^## Automatic Software Updates/,/^AUTO_UPDATE_MARIADB=/d' "${REPO_ROOT}/config/home/enginescript-install-options.txt" > "${WORK}/options.txt"
+sed '/^## Automatic Software Updates/,/^AUTO_UPDATE_NGINX=/d' "${REPO_ROOT}/config/home/enginescript-install-options.txt" > "${WORK}/options.txt"
 chmod 600 "${WORK}/options.txt"
 check "the old options file has none of the options" "$(grep -c '^AUTO_UPDATE_' "${WORK}/options.txt")" "0"
 ENGINESCRIPT_INSTALL_OPTIONS_FILE="${WORK}/options.txt" add_auto_update_options > /dev/null
-check "the three options are added, switched on" "$(grep '^AUTO_UPDATE_' "${WORK}/options.txt" | tr '\n' ' ')" "AUTO_UPDATE_NGINX=1 AUTO_UPDATE_PHP=1 AUTO_UPDATE_MARIADB=1 "
-check "they follow ENGINESCRIPT_AUTO_UPDATE" "$(grep -A2 '^ENGINESCRIPT_AUTO_UPDATE=' "${WORK}/options.txt" | tail -n 1)" "## Automatic Software Updates (Recommended) ##"
-check "the file still loads, with every other option" "$(bash -c 'source "$1" && echo "${ENGINESCRIPT_AUTO_UPDATE}${AUTO_UPDATE_PHP}${TEST_MODE}"' _ "${WORK}/options.txt")" "110"
+check "Nginx's option is added, switched on, and no other" "$(grep '^AUTO_UPDATE_' "${WORK}/options.txt" | tr '\n' ' ')" "AUTO_UPDATE_NGINX=1 "
+check "it follows ENGINESCRIPT_AUTO_UPDATE" "$(grep -A2 '^ENGINESCRIPT_AUTO_UPDATE=' "${WORK}/options.txt" | tail -n 1)" "## Automatic Software Updates (Recommended) ##"
+check "the file still loads, with every other option" "$(bash -c 'source "$1" && echo "${ENGINESCRIPT_AUTO_UPDATE}${AUTO_UPDATE_NGINX}${TEST_MODE}"' _ "${WORK}/options.txt")" "110"
 check "the file keeps its mode" "$(stat -c %a "${WORK}/options.txt")" "600"
 check "the admin gets one note" "${NOTES}" "1"
 ENGINESCRIPT_INSTALL_OPTIONS_FILE="${WORK}/options.txt" add_auto_update_options > /dev/null
-check "running it again changes nothing" "$(grep -c '^AUTO_UPDATE_' "${WORK}/options.txt"):${NOTES}" "3:1"
-sed -i -e '/^AUTO_UPDATE_PHP=/d' -e 's/^AUTO_UPDATE_MARIADB=1/AUTO_UPDATE_MARIADB=0/' "${WORK}/options.txt"
+check "running it again changes nothing" "$(grep -c '^AUTO_UPDATE_' "${WORK}/options.txt"):${NOTES}" "1:1"
+sed -i 's/^AUTO_UPDATE_NGINX=1/AUTO_UPDATE_NGINX=0/' "${WORK}/options.txt"
 ENGINESCRIPT_INSTALL_OPTIONS_FILE="${WORK}/options.txt" add_auto_update_options > /dev/null
-check "a missing option is added, and one the admin switched off stays off" "$(grep -c '^AUTO_UPDATE_NGINX=1$' "${WORK}/options.txt")$(grep -c '^AUTO_UPDATE_PHP=1$' "${WORK}/options.txt")$(grep -c '^AUTO_UPDATE_MARIADB=0$' "${WORK}/options.txt")$(grep -c '^AUTO_UPDATE_MARIADB=1$' "${WORK}/options.txt")" "1110"
+check "an option the admin switched off stays off" "$(grep '^AUTO_UPDATE_' "${WORK}/options.txt" | tr '\n' ' ')" "AUTO_UPDATE_NGINX=0 "
 printf 'DEBUG_INSTALL=0\n' > "${WORK}/short-options.txt"
 ENGINESCRIPT_INSTALL_OPTIONS_FILE="${WORK}/short-options.txt" add_auto_update_options > /dev/null
-check "a file without ENGINESCRIPT_AUTO_UPDATE gets them at the end" "$(tail -n 1 "${WORK}/short-options.txt")" "AUTO_UPDATE_MARIADB=1"
+check "a file without ENGINESCRIPT_AUTO_UPDATE gets it at the end" "$(tail -n 1 "${WORK}/short-options.txt")" "AUTO_UPDATE_NGINX=1"
 NOTES_BEFORE="${NOTES}"
 ENGINESCRIPT_INSTALL_OPTIONS_FILE="${WORK}/missing.txt" add_auto_update_options
 check "a server without an options file is fine, gets none, and sends no note" "$?:$([[ -e "${WORK}/missing.txt" ]] && echo created || echo absent):$((NOTES - NOTES_BEFORE))" "0:absent:0"
-unset -f notify_admin
+
+echo "remove_apt_auto_update_options"
+# The three texts servers have: the templates of 2026-11-13 and 2026-11-26, and the one that
+# add_auto_update_options added
+HEAD_TEXT="ENGINESCRIPT_AUTO_UPDATE=1
+
+## Automatic Software Updates (Recommended) ##"
+PHP_TEMPLATE="# PHP: patch releases of the installed version only (for example 8.5.1 to 8.5.2).
+# Switching to a new version (8.5 to 8.6) is never automatic.
+AUTO_UPDATE_PHP=1"
+NGINX_TEXT="# Nginx: rebuilt when Nginx, OpenSSL, PCRE2, or zlib has a new release
+AUTO_UPDATE_NGINX=1"
+TAIL_TEXT="
+## Pushbullet (Optional) ##
+PUSHBULLET_TOKEN=\"x\""
+OLD_INTRO="# Installs new releases of Nginx, PHP, and MariaDB about a day after EngineScript has tested"
+printf '%s\n' "${HEAD_TEXT}" "${OLD_INTRO}" "${NGINX_TEXT}" "${PHP_TEMPLATE}" \
+  "# MariaDB: patch releases of the installed series only (for example 11.8.1 to 11.8.2)." \
+  "# Every database is backed up first. MariaDB restarts (a few seconds without a database)." \
+  "AUTO_UPDATE_MARIADB=1" "${TAIL_TEXT}" > "${WORK}/options-1113.txt"
+printf '%s\n' "${HEAD_TEXT}" "${OLD_INTRO}" "${NGINX_TEXT}" "${PHP_TEMPLATE}" \
+  "# MariaDB: patch releases of the installed series only (for example 12.3.4 to 12.3.5, or 11.8.9" \
+  "# to 11.8.10 on a server that keeps the previous series). A new series is never automatic." \
+  "# Every database is backed up first. MariaDB restarts (a few seconds without a database)." \
+  "AUTO_UPDATE_MARIADB=0" "${TAIL_TEXT}" > "${WORK}/options-1126.txt"
+printf '%s\n' "${HEAD_TEXT}" "${OLD_INTRO}" "${NGINX_TEXT}" \
+  "# PHP: patch releases of the installed version only. Switching to a new version is never automatic." \
+  "AUTO_UPDATE_PHP=\"0\"" \
+  "# MariaDB: patch releases of the installed series only. Every database is backed up first. MariaDB restarts." \
+  "AUTO_UPDATE_MARIADB='0'" "${TAIL_TEXT}" > "${WORK}/options-added.txt"
+printf '%s\n' "${HEAD_TEXT}" "# Installs new releases of Nginx about a day after EngineScript has tested" \
+  "${NGINX_TEXT}" "${TAIL_TEXT}" > "${WORK}/options-expected.txt"
+NOTE_TEXT=""
+notify_admin() { NOTES=$((NOTES + 1)); NOTE_TEXT="$2"; }
+# Usage: remove_options <options file> <ENGINESCRIPT_AUTO_UPDATE>. Sets RESULT to the status and
+# the notes sent (not in a subshell: NOTE_TEXT is checked)
+remove_options() {
+  local status=0
+  NOTES=0
+  NOTE_TEXT=""
+  ENGINESCRIPT_INSTALL_OPTIONS_FILE="$1" ENGINESCRIPT_AUTO_UPDATE="$2" ES_AUTO_UPDATE_DIR="${WORK}/auto-update" \
+    remove_apt_auto_update_options > /dev/null || status=$?
+  RESULT="${status}:${NOTES}"
+}
+mkdir -p "${WORK}/auto-update"
+touch "${WORK}/auto-update/"{php,mariadb,nginx}.{pending,failed,last} "${WORK}/auto-update/php-version.notified"
+cp "${WORK}/options-1113.txt" "${WORK}/options-es-off.txt"
+chmod 600 "${WORK}/options-1113.txt"
+remove_options "${WORK}/options-1113.txt" 1
+check "a server that had both on gets one note, which names both" "${RESULT}:$(grep -c 'PHP MariaDB' <<< "${NOTE_TEXT}")" "0:1:1"
+check "the options file keeps its mode" "$(stat -c %a "${WORK}/options-1113.txt")" "600"
+check "only the PHP and MariaDB update records are removed" "$(find "${WORK}/auto-update" -mindepth 1 -printf '%f\n' | sort | tr '\n' ' ')" \
+  "nginx.failed nginx.last nginx.pending php-version.notified "
+remove_options "${WORK}/options-1113.txt" 1
+check "running it again sends no note" "${RESULT}" "0:0"
+remove_options "${WORK}/options-1126.txt" 1
+check "a server that had only PHP on gets a note about PHP only" "${RESULT}:$(grep -c 'PHP' <<< "${NOTE_TEXT}"):$(grep -c 'MariaDB' <<< "${NOTE_TEXT}" || true)" "0:1:1:0"
+remove_options "${WORK}/options-added.txt" 1
+check "a server that had both off gets no note" "${RESULT}" "0:0"
+for text in 1113 1126 added; do
+  check "the ${text} text: both options and their comments are removed, and nothing else" \
+    "$(cmp "${WORK}/options-${text}.txt" "${WORK}/options-expected.txt" && echo same)" "same"
+done
+remove_options "${WORK}/options-es-off.txt" 0
+check "a server with EngineScript's updates off gets no note" "${RESULT}" "0:0"
+remove_options "${WORK}/missing.txt" 1
+check "a server without an options file is fine" "${RESULT}" "0:0"
+check "the options template has neither option" \
+  "$(grep -cE 'AUTO_UPDATE_(PHP|MARIADB)' "${REPO_ROOT}/config/home/enginescript-install-options.txt" || true)" "0"
+unset -f notify_admin remove_options
 
 echo "add_missing_ppas (the weekly job)"
 # shellcheck disable=SC2034  # read by add_missing_ppas
@@ -491,7 +560,11 @@ dpkg-query() {
   done
   return 1
 }
+# The install must run without questions, and keep EngineScript's configuration files
 apt-get() {
+  if [[ "${DEBIAN_FRONTEND:-}" != "noninteractive" || "$*" != *"--force-confdef"*"--force-confold"* ]]; then
+    echo "apt-get could stop to ask" >> "${WORK}/soap-calls"
+  fi
   echo "apt-get ${*: -1}" >> "${WORK}/soap-calls"
   [[ "${*: -1}" != "php${SOAP_FAIL}-soap" ]]
 }
@@ -505,6 +578,11 @@ check "SOAP is installed where it is missing, and that version's PHP-FPM reloade
 check "versions that have SOAP are left alone" "$(run_soap_upgrade "8.4 8.5" "")" "0:"
 check "a failed install is reported, so the next update tries again" "$(run_soap_upgrade "" "8.4")" \
   "1:apt-get php8.4-soap;apt-get php8.5-soap;systemctl reload php8.5-fpm;"
+echo "ensure_php_igbinary"
+rm -f "${WORK}/soap-calls"
+SOAP_HAVE="" SOAP_FAIL="" ensure_php_igbinary > /dev/null 2>&1
+check "igbinary is installed the same way" "$(tr '\n' ';' < "${WORK}/soap-calls")" \
+  "apt-get php8.4-igbinary;systemctl reload php8.4-fpm;apt-get php8.5-igbinary;systemctl reload php8.5-fpm;"
 unset -f get_installed_php_versions dpkg-query apt-get systemctl run_soap_upgrade
 
 echo "migrate_php_fpm_oom_policy"
