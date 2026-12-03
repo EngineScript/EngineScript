@@ -74,6 +74,7 @@ jobs:
           - config-review
           - debug-pause
           - install-state
+          - key-exchange
           - mariadb-repository
           - nginx-unsafe-files
           - notices

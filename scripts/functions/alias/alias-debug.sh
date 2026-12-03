@@ -279,6 +279,25 @@ debug_print "\`\`\`json" "\`\`\`json"
 debug_print "$(checksec --format=json --file=/usr/sbin/nginx --extended | jq -r)" "$(checksec --format=json --file=/usr/sbin/nginx --extended | jq -r)"
 debug_print "\`\`\`\n" "\`\`\`\n"
 
+# Post-quantum key exchange: what this server negotiates (a local test with the OpenSSL client
+# the Nginx build compiled), and what Cloudflare used for recent requests to the admin sites
+debug_print "#### Post-Quantum Key Exchange\n" "#### Post-Quantum Key Exchange\n"
+debug_print "| Check | Result |" "| Check | Result |"
+debug_print "|-------|--------|" "|-------|--------|"
+PQ_SITES=()
+mapfile -t PQ_SITES < <(SITES=(); es_sites; printf '%s\n' "${SITES[@]}")
+if [[ -n "${PQ_SITES[0]:-}" ]]; then
+  debug_print "Client offering only X25519MLKEM768 | $(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519MLKEM768)" \
+    "| Client offering only X25519MLKEM768 (${PQ_SITES[0]}) | \`$(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519MLKEM768)\` |"
+  debug_print "Client sending X25519 first, also offering X25519MLKEM768 | $(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519:X25519MLKEM768)" \
+    "| Client sending X25519 first, also offering X25519MLKEM768 | \`$(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519:X25519MLKEM768)\` |"
+else
+  debug_print "Local test | no site yet" "| Local test | no site yet |"
+fi
+PQ_COUNTS="$(key_exchange_counts /var/log/domains/admin.*-nginx-access.log | head -n 5 | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $2, $1 }')"
+debug_print "Cloudflare's recent requests to the admin sites | ${PQ_COUNTS:-none logged yet}" \
+  "| Cloudflare's recent requests to the admin sites (key exchange, requests) | \`${PQ_COUNTS:-none logged yet}\` |"
+
 # PHP Details
 debug_print "\n### PHP Configuration\n" "\n### PHP Configuration\n"
 debug_print "Version:\n\`\`\`" "Version:\n\`\`\`"
