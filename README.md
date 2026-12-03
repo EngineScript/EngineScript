@@ -32,6 +32,16 @@ Run EngineScript as the root user on a fresh VPS. Setup removes existing Apache,
 
 ----------
 
+<!-- notices:start (written by .github/scripts/update-readme-notices.sh) -->
+
+## Current Notices
+
+- **ACTION** (2026-12-01): PHP and MariaDB patch releases, including security fixes, are no longer installed automatically. Install them regularly with `es.menu` > Update Software > Update Ubuntu Software, or with `apt update` and `apt upgrade`.
+
+----------
+
+<!-- notices:end -->
+
 ## Install EngineScript
 
 ### Step 1 - Initial Install
@@ -141,15 +151,17 @@ Want to support EngineScript? [Sponsor this project](https://github.com/sponsors
 
 ### Automatic Updates
 
-With `ENGINESCRIPT_AUTO_UPDATE=1`, a daily job updates EngineScript. The options below it in `es.config` also install new software releases after EngineScript has tested them. Each is on by default, and `0` switches it off:
+With `ENGINESCRIPT_AUTO_UPDATE=1`, a daily job updates EngineScript. The option below it in `es.config` also installs new Nginx releases after EngineScript has tested them. Nginx is compiled on the server, so apt cannot update it. The option is on by default, and `0` switches it off:
 
 |Option|What it updates|
 |-|-|
 |**`AUTO_UPDATE_NGINX`**|Rebuilds Nginx when Nginx, OpenSSL, PCRE2, or zlib has a new release (sites keep serving throughout)|
-|**`AUTO_UPDATE_PHP`**|Patch releases of the installed PHP version (8.5.x). Moving to a new version (8.5 to 8.6) is never automatic.|
-|**`AUTO_UPDATE_MARIADB`**|Patch releases of the installed MariaDB series (12.3.x, or 11.8.x on servers that keep the previous series), after a backup of every database. MariaDB restarts for a few seconds. Moving to a new series (11.8 to 12.3) is never automatic: Update MariaDB in `es.menu` asks.|
 
-A new release waits a day on each server before it is installed. Each update checks that the sites still work, and the Nginx and MariaDB updates put the previous setup back when they do not. With a Pushbullet token, you get a note after each automatic update, after one that failed, and when a newer PHP version or MariaDB series is supported. A failed update is not tried again automatically; run it from `es.menu` > Update Software. `es.debug` shows the last automatic update of each.
+A new release waits a day on each server before it is installed. The update checks that the sites still work, and puts the previous Nginx back when they do not. With a Pushbullet token, you get a note after each automatic update, after one that failed, and when a newer PHP version or MariaDB series is supported. A failed update is not tried again automatically; run it from `es.menu` > Update Software. `es.debug` shows the last automatic update.
+
+PHP and MariaDB patch releases (8.5.x and 12.3.x, for example) are not installed automatically. They include security fixes, so install them regularly. They come with the server's other packages: choose Update Ubuntu Software under Update Software in `es.menu`, which keeps EngineScript's configuration files. You can also run `apt update` and `apt upgrade`; if it asks about a changed configuration file, keep the version that is installed. PHP and MariaDB restart when their packages are updated, so sites can be unavailable for a few seconds.
+
+With EngineScript's repositories, apt never moves a server to another PHP version (8.5 to 8.6) or MariaDB series (11.8 to 12.3). Those are separate steps in the same menu: Switch PHP Version and Update MariaDB. Update MariaDB backs up every database first.
 
 ### EngineScript Commands
 

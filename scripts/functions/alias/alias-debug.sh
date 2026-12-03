@@ -223,19 +223,18 @@ resolve_auto_update_settings
 AUTO_UPDATE_STATE_DIR="$(auto_update_dir)"
 debug_print "| Part | Switch | Last automatic update | Waiting | Failed |" "| Part | Switch | Last automatic update | Waiting | Failed |"
 debug_print "|------|--------|-----------------------|---------|--------|" "|------|--------|-----------------------|---------|--------|"
-for auto_part in nginx php mariadb; do
-    auto_setting="AUTO_UPDATE_${auto_part^^}"
-    auto_switch="${!auto_setting}"
-    if auto_update_paused "${auto_part}"; then
-        auto_switch="${auto_switch} (paused by EngineScript)"
-    fi
-    auto_last="$(cat "${AUTO_UPDATE_STATE_DIR}/${auto_part}.last" 2> /dev/null)"
-    # The waiting release, with the day the server first saw it
-    auto_waiting="$(paste -sd' ' "${AUTO_UPDATE_STATE_DIR}/${auto_part}.pending" 2> /dev/null)"
-    auto_failed="$(cat "${AUTO_UPDATE_STATE_DIR}/${auto_part}.failed" 2> /dev/null)"
-    debug_print "${auto_part} | ${auto_switch} | ${auto_last:-none} | ${auto_waiting:-none} | ${auto_failed:-none}" \
-        "| ${auto_part} | \`${auto_switch}\` | ${auto_last:-none} | ${auto_waiting:-none} | ${auto_failed:-none} |"
-done
+auto_part="nginx"
+auto_setting="AUTO_UPDATE_${auto_part^^}"
+auto_switch="${!auto_setting}"
+if auto_update_paused "${auto_part}"; then
+    auto_switch="${auto_switch} (paused by EngineScript)"
+fi
+auto_last="$(cat "${AUTO_UPDATE_STATE_DIR}/${auto_part}.last" 2> /dev/null)"
+# The waiting release, with the day the server first saw it
+auto_waiting="$(paste -sd' ' "${AUTO_UPDATE_STATE_DIR}/${auto_part}.pending" 2> /dev/null)"
+auto_failed="$(cat "${AUTO_UPDATE_STATE_DIR}/${auto_part}.failed" 2> /dev/null)"
+debug_print "${auto_part} | ${auto_switch} | ${auto_last:-none} | ${auto_waiting:-none} | ${auto_failed:-none}" \
+    "| ${auto_part} | \`${auto_switch}\` | ${auto_last:-none} | ${auto_waiting:-none} | ${auto_failed:-none} |"
 
 # Software Versions
 debug_print "\n## Software Versions\n" "\n## Software Versions\n"

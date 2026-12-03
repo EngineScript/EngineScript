@@ -203,7 +203,9 @@ function remove_site_list_variable_sources() {
 # Redis Object Cache serializes with it (WP_REDIS_IGBINARY). Existing servers only have it as a
 # dependency of php-redis, marked automatically installed, so apt autoremove would remove it if
 # php-redis ever stopped requiring it. Installing it by name marks it manually installed, and
-# adds it where it is missing (then PHP-FPM reloads to load the extension).
+# adds it where it is missing (then PHP-FPM reloads to load the extension). apt can update the
+# rest of PHP with it, so dpkg is told to keep EngineScript's configuration files: a scheduled
+# update has nobody to answer its question.
 function ensure_php_igbinary() {
     local ver failures=0
     while IFS= read -r ver; do
@@ -213,7 +215,8 @@ function ensure_php_igbinary() {
             continue
         fi
         echo "Installing php${ver}-igbinary..."
-        if apt-get install -y -qq "php${ver}-igbinary" > /dev/null; then
+        if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "php${ver}-igbinary" > /dev/null; then
             if systemctl is-active --quiet "php${ver}-fpm"; then
                 systemctl reload "php${ver}-fpm"
             fi
@@ -368,14 +371,17 @@ MAP
 # and payment connectors call SOAP APIs (WooCommerce's FedEx rates, for example), and Site Health
 # asks for it. php.ini already holds its settings, and its WSDL cache folder already exists
 # (php-install.sh, set_php_permissions). This installs it for each installed PHP version and
-# reloads that version's PHP-FPM, so the sites can use it.
+# reloads that version's PHP-FPM, so the sites can use it. PHP's packages must all be the same
+# build, so apt can update the rest of PHP with it. As for igbinary, dpkg is told to keep
+# EngineScript's configuration files.
 function ensure_php_soap() {
     local ver failures=0
     while IFS= read -r ver; do
         [[ -n "${ver}" ]] || continue
         package_is_installed "php${ver}-soap" && continue
         echo "Installing php${ver}-soap..."
-        if apt-get install -y -qq "php${ver}-soap" > /dev/null; then
+        if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "php${ver}-soap" > /dev/null; then
             if systemctl is-active --quiet "php${ver}-fpm"; then
                 systemctl reload "php${ver}-fpm"
             fi
@@ -590,50 +596,29 @@ function install_fail2ban() {
 # ----------------------------------------------------------------
 # Add the automatic software update options to the install options file
 #
-# Options files written before AUTO_UPDATE_NGINX, AUTO_UPDATE_PHP, and AUTO_UPDATE_MARIADB
-# existed have none of them, and a missing option is on (resolve_auto_update_settings). Writing
+# Options files written before AUTO_UPDATE_NGINX existed do not have it, and a missing option is on (resolve_auto_update_settings). Writing
 # them into the file, below ENGINESCRIPT_AUTO_UPDATE, shows the admin that they exist and where
 # to switch them off. A new release waits a day before it is installed, so the note sent here
 # reaches the admin before the first automatic update. Options already in the file are kept.
 function add_auto_update_options() {
     local options_file="${ENGINESCRIPT_INSTALL_OPTIONS_FILE:-/home/EngineScript/enginescript-install-options.txt}"
-    local name block
+    local block
 
-    if [[ ! -f "${options_file}" ]]; then
+    if [[ ! -f "${options_file}" ]] || grep -q '^AUTO_UPDATE_NGINX=' "${options_file}"; then
         return 0
     fi
     block="$(mktemp)" || return 1
-    for name in AUTO_UPDATE_NGINX AUTO_UPDATE_PHP AUTO_UPDATE_MARIADB; do
-        if grep -q "^${name}=" "${options_file}"; then
-            continue
-        fi
-        case "${name}" in
-            AUTO_UPDATE_NGINX) echo "# Nginx: rebuilt when Nginx, OpenSSL, PCRE2, or zlib has a new release (sites keep serving throughout)" ;;
-            AUTO_UPDATE_PHP) echo "# PHP: patch releases of the installed version only. Switching to a new version is never automatic." ;;
-            AUTO_UPDATE_MARIADB) echo "# MariaDB: patch releases of the installed series only. Every database is backed up first. MariaDB restarts." ;;
-            *) ;;
-        esac
-        echo "${name}=1"
-    done > "${block}"
-    if [[ ! -s "${block}" ]]; then
-        rm -f "${block}"
-        return 0
-    fi
 
     echo "Adding the automatic software update options to ${options_file}..."
     {
         echo ""
         echo "## Automatic Software Updates (Recommended) ##"
-        echo "# Installs new releases of Nginx, PHP, and MariaDB about a day after EngineScript has tested"
+        echo "# Installs new releases of Nginx about a day after EngineScript has tested"
         echo "# and released them. Each update backs up first and checks that your sites still work."
         echo "# These need ENGINESCRIPT_AUTO_UPDATE=1. 0 = disabled, 1 = enabled"
-        cat "${block}"
-    } > "${block}.new"
-    # shellcheck disable=SC2181  # the status of the block above, which is too long for an if
-    if [[ $? -ne 0 ]] || ! mv -f "${block}.new" "${block}"; then
-        rm -f "${block}" "${block}.new"
-        return 1
-    fi
+        echo "# Nginx: rebuilt when Nginx, OpenSSL, PCRE2, or zlib has a new release (sites keep serving throughout)"
+        echo "AUTO_UPDATE_NGINX=1"
+    } > "${block}" || { rm -f "${block}"; return 1; }
 
     if grep -q '^ENGINESCRIPT_AUTO_UPDATE=' "${options_file}"; then
         sed -i "/^ENGINESCRIPT_AUTO_UPDATE=/r ${block}" "${options_file}" || { rm -f "${block}"; return 1; }
@@ -642,7 +627,50 @@ function add_auto_update_options() {
     fi
     rm -f "${block}"
 
-    notify_admin "Server: ${IP_ADDRESS:-}" "EngineScript now installs new Nginx, PHP patch, and MariaDB patch releases automatically, about a day after each is released, with a backup and checks first. To switch any of them off, run es.config and set AUTO_UPDATE_NGINX, AUTO_UPDATE_PHP, or AUTO_UPDATE_MARIADB to 0." || true
+    notify_admin "Server: ${IP_ADDRESS:-}" "EngineScript now installs new Nginx releases automatically, about a day after each is released, with a backup and checks first. To switch this off, run es.config and set AUTO_UPDATE_NGINX to 0." || true
+}
+
+
+# ----------------------------------------------------------------
+# Remove AUTO_UPDATE_PHP and AUTO_UPDATE_MARIADB from the install options file
+#
+# PHP's and MariaDB's patch releases come through apt. This removes the options with their
+# comments, and the records of their updates. Servers that had one of them on get a note,
+# because that software no longer updates by itself there.
+function remove_apt_auto_update_options() {
+    local options_file="${ENGINESCRIPT_INSTALL_OPTIONS_FILE:-/home/EngineScript/enginescript-install-options.txt}"
+    local state_dir="${ES_AUTO_UPDATE_DIR:-/var/lib/enginescript/auto-update}" name part was_on=()
+
+    for part in php mariadb; do
+        rm -f "${state_dir}/${part}.pending" "${state_dir}/${part}.failed" "${state_dir}/${part}.last"
+    done
+    if [[ ! -f "${options_file}" ]] || ! grep -qE '^AUTO_UPDATE_(PHP|MARIADB)=' "${options_file}"; then
+        return 0
+    fi
+    if [[ "${ENGINESCRIPT_AUTO_UPDATE:-0}" == "1" ]]; then
+        for name in PHP MariaDB; do
+            if grep -q "^AUTO_UPDATE_${name^^}=" "${options_file}" \
+                && ! grep -qE "^AUTO_UPDATE_${name^^}=[\"']?0" "${options_file}"; then
+                was_on+=("${name}")
+            fi
+        done
+    fi
+
+    echo "Removing AUTO_UPDATE_PHP and AUTO_UPDATE_MARIADB from ${options_file}..."
+    sed -i \
+        -e '/^# PHP: patch releases of the installed version only/d' \
+        -e '/^# Switching to a new version (8\.5 to 8\.6) is never automatic\.$/d' \
+        -e '/^# MariaDB: patch releases of the installed series only/d' \
+        -e '/^# to 11\.8\.10 on a server that keeps the previous series)\. A new series is never automatic\.$/d' \
+        -e '/^# Every database is backed up first\. MariaDB restarts (a few seconds without a database)\.$/d' \
+        -e '/^AUTO_UPDATE_PHP=/d' \
+        -e '/^AUTO_UPDATE_MARIADB=/d' \
+        -e 's/^# Installs new releases of Nginx, PHP, and MariaDB about/# Installs new releases of Nginx about/' \
+        "${options_file}" || return 1
+
+    if [[ ${#was_on[@]} -gt 0 ]]; then
+        notify_admin "Server: ${IP_ADDRESS:-}" "EngineScript no longer installs patch releases of ${was_on[*]} automatically. Install them, with their security fixes, with es.menu > Update Software > Update Ubuntu Software, or with apt." || true
+    fi
 }
 
 
