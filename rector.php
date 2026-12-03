@@ -23,7 +23,6 @@ return RectorConfig::configure()
         deadCode: true,
         codeQuality: true,
         typeDeclarations: true,
-        earlyReturn: true,
     )
     ->withSkip([
         // sanitize() is a pure helper with no instance state; calling it on

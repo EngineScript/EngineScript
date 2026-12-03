@@ -20,7 +20,7 @@
     "eslint-plugin-compat": "7.0.2",
     "eslint-plugin-unicorn": "80.0.0",
     "globals": "17.14.0",
-    "html-validate": "11.21.1",
+    "html-validate": "11.22.1",
     "jsdom": "31.0.1",
     "markdownlint-cli2": "0.24.2",
     "stylelint": "18.1.0",
