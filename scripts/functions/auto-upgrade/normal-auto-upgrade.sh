@@ -78,6 +78,10 @@ ONE_TIME_UPGRADES=(
   migrate_nginx_authorization_cache
   # Nginx: post-quantum key exchange preferred, and logged (X25519MLKEM768)
   migrate_nginx_pq_preference
+  # Nginx: hidden files such as .env and .git/ are refused (security)
+  migrate_nginx_block_hidden_files
+  # Nginx: 303, 307, and 308 redirects are never cached, as 301 and 302 already were
+  migrate_nginx_redirects_uncached
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then
