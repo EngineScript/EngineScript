@@ -4,6 +4,16 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-04
+
+### 🔒 SECURITY
+
+- **Backup copies, database dumps, logs, and `wp-config.php` are no longer served:** Nginx served files such as `wp-config.php.bak`, `wp-config.php~`, `backup.sql.gz`, and `wp-content/debug.log` to anyone who asked. These can hold your database password, your whole database, or error details. They now get a 403: names ending in `~`, `.bak`, `.old`, `.orig`, `.save`, `.swp`, or `.swo`; `.sql` files, also compressed (`.gz`, `.bz2`, `.xz`, `.zst`, `.zip`); `.log` and `error_log` files, which includes WooCommerce's logs in `wp-content/uploads/wc-logs/`; and `wp-config.php` or any copy of it. Like the hidden-file rule, it reads the decoded address, so encoded characters and query strings do not get past it. The next EngineScript update adds the rules to existing servers, tests Nginx's configuration, and reloads Nginx. If something of yours needs one of these files over the web, rename it or move it out of the site's folder.
+
+### 🐛 FIXES
+
+- **The `NGINX_BLOCK_UNSAFE_FILES` option can no longer be bypassed:** with the option on, an encoded name such as `/.%65nv`, or a query string such as `/readme.html?a`, got past its rules, and `wp-config.php.bak` was never refused. The rules now read the decoded address, as the always-on rules do. Servers with the option on get the fix with the next EngineScript update; the next Nginx update then writes the new files.
+
 ## 2026-12-03
 
 ### 🔒 SECURITY

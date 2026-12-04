@@ -84,6 +84,8 @@ ONE_TIME_UPGRADES=(
   migrate_nginx_redirects_uncached
   # Nginx: a missing PHP file gets Nginx's 404, without starting PHP
   migrate_nginx_php_missing_404
+  # Nginx: backup copies, database dumps, logs, and wp-config.php are refused (security)
+  migrate_nginx_block_sensitive_files
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then

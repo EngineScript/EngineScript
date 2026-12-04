@@ -83,11 +83,14 @@ INSTALL_EXTRA_WP_PLUGINS=1
 SHOW_ENGINESCRIPT_HEADER=0
 
 ## Nginx Unsafe File Blocking ##
-# Blocks access to potentially unsafe file types and locations in FastCGI cache.
-# When enabled, blocks: .env, .log, .ini, wp-config.php, composer.json, backup files, etc.
-# Disable if you need to access these files through the web (not recommended for security).
-# PHP files in wp-content/uploads and hidden files (.env, .git/) are always blocked, whatever
-# this setting is.
+# Also refuses (403) more file types that a site rarely needs to serve: .ini, .conf, .sh, .md,
+# composer.json and package.json, readme and changelog files, Updraft's backup folder, and
+# scripts and pages in wp-content/uploads.
+# Leave it off if a plugin or theme needs to serve one of these files.
+# Always refused, whatever this setting is: PHP files in wp-content/uploads, hidden files (.env,
+# .git/), backup and editor copies (.bak, .old, .orig, .save, .swp, ~), database dumps (.sql),
+# logs (.log, error_log), and wp-config.php.
+# A change takes effect the next time Nginx is updated (es.menu > Update Software > Update Nginx).
 NGINX_BLOCK_UNSAFE_FILES=0
 
 ## zlib Library for Nginx ##

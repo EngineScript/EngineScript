@@ -3,7 +3,7 @@
 # EngineScript CI Test: NGINX_BLOCK_UNSAFE_FILES
 #----------------------------------------------------------------------------------
 # With the option on, nginx-misc.sh must switch on each of the six unsafe file rules in
-# map-cache.conf, and change no other line. With it off, the file must stay as it is.
+# map-cache.conf's map on $uri, and change no other line. With it off, the file must stay as it is.
 # The commands run from nginx-misc.sh itself, on a copy of the map in a temporary directory.
 
 set -euo pipefail
@@ -47,11 +47,14 @@ else
   fail "with the option on, the commands failed"
 fi
 
-for rule in '"~\*\\\.(?:asc' '"~\*(Gemfile' '"~\*(changelog' '"~\*gems\\\.' '"~\*/wp-content/updraft/' '"~\*/wp-content/uploads/\.\*\\\.'; do
-  if grep -q "^  ${rule}" "${WORK}/map-cache.conf"; then
-    pass "rule switched on: ${rule}"
+# The rules belong to the map on $uri (the decoded path without the query string): in the
+# $request_uri map, URL-encoded names and query strings would get past them
+uri_map="$(sed -n '/^map \$uri \$es_uploads_php {$/,/^}$/p' "${WORK}/map-cache.conf")"
+for rule in '"~\*\\\.(?:asc' '"~\*(Gemfile' '"~\*(changelog' '"~\*gems\\\.' '"~\*/wp-content/updraft/' '"~\*/wp-content/uploads/\.\*\\\.(?:js'; do
+  if grep -q "^  ${rule}" <<< "${uri_map}"; then
+    pass "rule switched on, in the map on \$uri: ${rule}"
   else
-    fail "rule still off: ${rule}"
+    fail "rule still off, or outside the map on \$uri: ${rule}"
   fi
 done
 
