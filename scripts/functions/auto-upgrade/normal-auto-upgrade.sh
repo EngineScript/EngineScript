@@ -82,6 +82,8 @@ ONE_TIME_UPGRADES=(
   migrate_nginx_block_hidden_files
   # Nginx: 303, 307, and 308 redirects are never cached, as 301 and 302 already were
   migrate_nginx_redirects_uncached
+  # Nginx: a missing PHP file gets Nginx's 404, without starting PHP
+  migrate_nginx_php_missing_404
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then

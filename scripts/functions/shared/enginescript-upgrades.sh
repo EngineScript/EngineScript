@@ -523,6 +523,88 @@ function migrate_nginx_redirects_uncached() {
 
 
 # ----------------------------------------------------------------
+# Nginx: a missing PHP file gets Nginx's 404, without starting PHP
+#
+# php-fpm.conf's "try_files" never ran for requests that may be cached: the "if" that removes
+# their cookies replaces the location's settings when it matches, and try_files is not among
+# them. So a request for a PHP file that does not exist reached PHP-FPM ("No input file
+# specified."). This adds the $es_php_script map to map-cache.conf (below the $es_uploads_php map,
+# or at the end) and the "if (!-f $es_php_script) { return 404; }" block to the top of
+# php-fpm.conf, tests the configuration, and reloads Nginx when it runs. When Nginx's test fails,
+# both files are put back. ES_NGINX_GLOBALS overrides /etc/nginx/globals.
+function migrate_nginx_php_missing_404() {
+    local globals="${ES_NGINX_GLOBALS:-/etc/nginx/globals}"
+    local php="${globals}/php-fpm.conf" maps="${globals}/map-cache.conf" line
+
+    [[ -f "${php}" && -f "${maps}" ]] || return 0
+    # shellcheck disable=SC2016  # Nginx variables, matched as text
+    if grep -qx 'if (!-f \$es_php_script) {' "${php}" && grep -q '^map \$uri \$es_php_script ' "${maps}"; then
+        return 0
+    fi
+
+    echo "Nginx: a missing PHP file gets Nginx's 404, without starting PHP..."
+    cp -p "${php}" "${php}.pre-missing-404" || return 1
+    cp -p "${maps}" "${maps}.pre-missing-404" || return 1
+
+    # shellcheck disable=SC2016  # Nginx variables, matched as text
+    if ! grep -q '^map \$uri \$es_php_script ' "${maps}"; then
+        # Below the $es_uploads_php map, as in the current map-cache.conf; at the end when the file
+        # does not have that map
+        # shellcheck disable=SC2016  # Nginx variables, matched as text
+        line="$(awk '/^map \$uri \$es_uploads_php / { inside = 1 } inside && /^}/ { print NR; exit }' "${maps}")"
+        {
+            if [[ -n "${line}" ]]; then
+                head -n "${line}" "${maps}.pre-missing-404"
+            else
+                cat "${maps}.pre-missing-404"
+            fi
+            cat << 'MAP'
+
+# The file php-fpm.conf checks before PHP starts: the requested .php file, so a missing one gets
+# Nginx's own 404. The feed location also includes php-fpm.conf, before it hands the request to
+# WordPress's index.php, so any other address checks index.php. Since 2026-12-03.
+map $uri $es_php_script {
+  default                                 $document_root/index.php;
+  "~\.php$"                               $request_filename;
+}
+MAP
+            if [[ -n "${line}" ]]; then
+                tail -n "+$((line + 1))" "${maps}.pre-missing-404"
+            fi
+        } > "${maps}"
+    fi
+
+    # shellcheck disable=SC2016  # Nginx variables, matched as text
+    if ! grep -qx 'if (!-f \$es_php_script) {' "${php}"; then
+        # At the top, before anything else in the file can end the rewrite rules
+        {
+            cat << 'PHP'
+# A missing PHP file gets Nginx's own 404, without starting PHP ($es_php_script, map-cache.conf).
+# The try_files below does not run while the cookie "if" further down matches, which is every
+# request that may be cached. An "if" that only returns is the kind Nginx documents as safe here.
+if (!-f $es_php_script) {
+  return 404;
+}
+
+PHP
+            cat "${php}.pre-missing-404"
+        } > "${php}"
+    fi
+
+    if ! nginx -t > /dev/null 2>&1; then
+        mv -f "${php}.pre-missing-404" "${php}"
+        mv -f "${maps}.pre-missing-404" "${maps}"
+        echo "Error: nginx -t failed, so php-fpm.conf and map-cache.conf were put back: a missing PHP file still reaches PHP. The next EngineScript update tries again." >&2
+        return 1
+    fi
+    rm -f "${php}.pre-missing-404" "${maps}.pre-missing-404"
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}
+
+
+# ----------------------------------------------------------------
 # Install PHP's SOAP extension on existing installs
 #
 # SOAP is in the standard PHP package list since 2026-11-27 (get_php_packages_array): shipping
