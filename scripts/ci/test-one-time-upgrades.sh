@@ -553,6 +553,7 @@ check "a failed nginx -t is reported, and does not reload Nginx" "${RUN}:${RELOA
 check "and puts both files back" \
   "$(cmp -s "${M404_PHP}" "${WORK}/404-php.before" && echo same):$(cmp -s "${M404_MAPS}" "${WORK}/404-maps.before" && echo same):$(find "${M404_DIR}" -type f | wc -l | tr -d ' ')" "same:same:2"
 NGINX_T=0
+# shellcheck disable=SC2016  # Nginx variables, as text
 sed '/^map \$uri \$es_uploads_php {/,/^}/d' "${WORK}/404-maps.before" > "${M404_MAPS}"
 run_404_upgrade
 # shellcheck disable=SC2016  # Nginx variables, as text
@@ -562,6 +563,7 @@ old_404_files
 ES_NGINX_GLOBALS="${M404_DIR}" migrate_nginx_php_missing_404 > /dev/null
 cp "${WORK}/404-php.before" "${M404_PHP}"
 run_404_upgrade
+# shellcheck disable=SC2016  # Nginx variables, as text
 check "a server that has the map but not the check gets only the check" \
   "${RUN}:${RELOADS}:$(grep -c '^map \$uri \$es_php_script ' "${M404_MAPS}"):$(same_404)" "0:5:1:same same"
 old_404_files
