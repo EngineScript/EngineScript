@@ -10,6 +10,10 @@ Changes are organized by date, with the most recent changes listed first.
 
 - **Hidden files are no longer served:** Nginx served any hidden file or folder in a site's directory to anyone who asked, such as `.env`, `.git/config`, `.htaccess`, or `.user.ini`, which can hold passwords, API keys, and the site's code history. They now get a 403. `/.well-known/` stays reachable, so certificate renewals keep working. The rule reads the decoded address, so an encoded dot (`/%2Eenv`) does not get past it. The next EngineScript update adds it to existing servers, tests Nginx's configuration, and reloads Nginx. If something of yours needs a hidden file over the web, move it out of the hidden name or folder. The other unsafe file rules (backups, logs, `composer.json`, and more) stay a choice: `NGINX_BLOCK_UNSAFE_FILES` in your options file.
 
+### 🔄 CHANGED
+
+- **Requests for PHP files that do not exist are answered by Nginx:** a request such as `/missing-file.php` used to reach PHP, which answered "No input file specified." Nginx now answers it with a 404 itself, without starting PHP. Bots probe sites for such files all the time, and Nginx answers them about five times as fast. The cookie rule for cached pages stays as it was. Existing servers get the change with their next EngineScript update, which adds a check to `php-fpm.conf` and a map to `map-cache.conf`, tests Nginx's configuration, and reloads Nginx.
+
 ### 🐛 FIXES
 
 - **303, 307, and 308 redirects are no longer cached:** 301 and 302 redirects were never cached, but the other redirect codes were kept for 10 seconds. A plugin that sends visitors to a language or country version with a 307 could send everyone, for those 10 seconds, where the first visitor went. All five redirect codes are now treated the same. The next EngineScript update changes existing servers and reloads Nginx.

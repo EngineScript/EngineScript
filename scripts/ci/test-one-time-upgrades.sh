@@ -488,6 +488,94 @@ rm -f "${REDIRECT_CONF}"
 run_redirect_upgrade
 check "a server without the file is fine" "${RUN}:${RELOADS}" "0:1"
 
+echo "migrate_nginx_php_missing_404"
+M404_DIR="${WORK}/missing404"
+M404_PHP="${M404_DIR}/php-fpm.conf"
+M404_MAPS="${M404_DIR}/map-cache.conf"
+PHP_TEMPLATE="${REPO_ROOT}/config/etc/nginx/globals/php-fpm.conf"
+mkdir -p "${M404_DIR}"
+# The two files before 2026-12-03: the current ones without the check and without the map
+old_php_file() { sed '1,/^$/d' "${PHP_TEMPLATE}" > "${M404_PHP}"; }
+old_maps_404_file() {
+  awk '
+    /^# The file php-fpm.conf checks before PHP starts/ { skip = 1; held = ""; next }
+    skip && /^}/ { skip = 0; next }
+    skip { next }
+    held != "" { print held; held = "" }
+    /^$/ { held = " "; next }
+    { print }
+    END { if (held != "") print "" }
+  ' "${MAPS_TEMPLATE}" | sed 's/^ $//' > "${M404_MAPS}"
+}
+old_404_files() { old_php_file; old_maps_404_file; }
+run_404_upgrade() {
+  RUN=0
+  ES_NGINX_GLOBALS="${M404_DIR}" migrate_nginx_php_missing_404 > /dev/null 2>&1 || RUN=$?
+}
+same_404() {
+  echo "$(cmp -s "${M404_PHP}" "${PHP_TEMPLATE}" && echo same || echo php-fpm.conf) $(cmp -s "${M404_MAPS}" "${MAPS_TEMPLATE}" && echo same || echo map-cache.conf)"
+}
+NGINX_T=0
+NGINX_ACTIVE=0
+RELOADS=0
+nginx() { return "${NGINX_T}"; }
+systemctl() {
+  case "$1" in
+    reload) RELOADS=$((RELOADS + 1)) ;;
+    is-active) return "${NGINX_ACTIVE}" ;;
+    *) ;;
+  esac
+  return 0
+}
+old_404_files
+# shellcheck disable=SC2016  # Nginx variables, as text
+check "the templates have the check and the map once, and the old files have neither" \
+  "$(grep -cx 'if (!-f \$es_php_script) {' "${PHP_TEMPLATE}"):$(grep -c '^map \$uri \$es_php_script ' "${MAPS_TEMPLATE}"):$(grep -c 'es_php_script' "${M404_PHP}" "${M404_MAPS}" | cut -d: -f2 | paste -sd' ' -)" "1:1:0 0"
+check "the old php-fpm.conf starts with the try_files comment" "$(head -n 1 "${M404_PHP}")" "# Check that the PHP script exists before passing it"
+run_404_upgrade
+check "the upgrade succeeds and reloads Nginx once" "${RUN}:${RELOADS}" "0:1"
+check "both files now match the current ones" "$(same_404)" "same same"
+check "no backup files are left" "$(find "${M404_DIR}" -type f | wc -l | tr -d ' ')" "2"
+run_404_upgrade
+check "running it again changes nothing" "${RUN}:${RELOADS}:$(same_404)" "0:1:same same"
+old_404_files
+printf '\n# The owner'"'"'s own line\n' >> "${M404_PHP}"
+run_404_upgrade
+# shellcheck disable=SC2016  # Nginx variables, as text
+check "a php-fpm.conf with the owner's own changes gets the check at its top, and keeps them" \
+  "${RUN}:${RELOADS}:$(head -n 4 "${M404_PHP}" | tail -n 1):$(grep -c "owner's own line" "${M404_PHP}")" '0:2:if (!-f $es_php_script) {:1'
+old_404_files
+cp "${M404_PHP}" "${WORK}/404-php.before"
+cp "${M404_MAPS}" "${WORK}/404-maps.before"
+NGINX_T=1
+run_404_upgrade
+check "a failed nginx -t is reported, and does not reload Nginx" "${RUN}:${RELOADS}" "1:2"
+check "and puts both files back" \
+  "$(cmp -s "${M404_PHP}" "${WORK}/404-php.before" && echo same):$(cmp -s "${M404_MAPS}" "${WORK}/404-maps.before" && echo same):$(find "${M404_DIR}" -type f | wc -l | tr -d ' ')" "same:same:2"
+NGINX_T=0
+# shellcheck disable=SC2016  # Nginx variables, as text
+sed '/^map \$uri \$es_uploads_php {/,/^}/d' "${WORK}/404-maps.before" > "${M404_MAPS}"
+run_404_upgrade
+# shellcheck disable=SC2016  # Nginx variables, as text
+check "a map-cache.conf without the \$es_uploads_php map gets the map at its end" \
+  "${RUN}:${RELOADS}:$(tail -n 4 "${M404_MAPS}" | head -n 1)" '0:3:map $uri $es_php_script {'
+old_404_files
+ES_NGINX_GLOBALS="${M404_DIR}" migrate_nginx_php_missing_404 > /dev/null
+cp "${WORK}/404-php.before" "${M404_PHP}"
+run_404_upgrade
+# shellcheck disable=SC2016  # Nginx variables, as text
+check "a server that has the map but not the check gets only the check" \
+  "${RUN}:${RELOADS}:$(grep -c '^map \$uri \$es_php_script ' "${M404_MAPS}"):$(same_404)" "0:5:1:same same"
+old_404_files
+NGINX_ACTIVE=1
+run_404_upgrade
+check "a stopped Nginx is not reloaded" "${RUN}:${RELOADS}:$(same_404)" "0:5:same same"
+NGINX_ACTIVE=0
+unset -f nginx systemctl
+rm -rf "${M404_DIR}"
+run_404_upgrade
+check "a server without the files is fine, and gets none" "${RUN}:${RELOADS}:$([[ -e "${M404_DIR}" ]] && echo created || echo absent)" "0:5:absent"
+
 # The "if" in php-fpm.conf must run wherever it is included: "break", "last", and "return" end
 # the rewrite rules of their location
 early_rewrites() {
