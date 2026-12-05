@@ -595,6 +595,94 @@ for path in / /index.php /wp-login.php /wp-config-sample.php /blog/ /catalog/ /c
   check "served: ${path}" "$(sensitive_matches "${path}")" "0"
 done
 
+echo "migrate_nginx_early_data_off"
+ED_ROOT="${WORK}/early-data"
+ED_CONF="${ED_ROOT}/nginx.conf"
+ED_FCGI="${ED_ROOT}/globals/fastcgi-modified.conf"
+ED_CONF_TEMPLATE="${REPO_ROOT}/config/etc/nginx/nginx.conf"
+ED_FCGI_TEMPLATE="${REPO_ROOT}/config/etc/nginx/globals/fastcgi-modified.conf"
+mkdir -p "${ED_ROOT}/globals"
+# The files before 2026-12-04: early data on, and HTTP_EARLY_DATA set from the map (or, before the
+# map, from $ssl_early_data), each with its comment
+old_early_data_files() {
+  awk '
+    /^  # TLS 1\.3 early data \(0-RTT\) is refused\./ { skip = 1 }
+    skip && $0 == "  ssl_early_data off;" { print "  # SSL Early Data"; print "  ssl_early_data on;"; skip = 0; next }
+    !skip { print }
+  ' "${ED_CONF_TEMPLATE}" > "${ED_CONF}"
+  ED_OLD_PARAM="${1:-map}" awk '
+    /^# TLS 1\.3 early data \(0-RTT\): no fastcgi_param here\./ { skip = 1 }
+    skip && /^# replace Cloudflare/ {
+      print "# TLS 1.3 Early Data (0-RTT) replay protection"
+      print "# Applications should return 425 Too Early for non-idempotent requests when this is \"1\"."
+      if (ENVIRON["ED_OLD_PARAM"] == "map") {
+        print "# $es_early_data (map-cache.conf) is 1 for Cloudflare'"'"'s Early-Data header and for early data"
+        print "# on this server'"'"'s own TLS connection; a plain $ssl_early_data hid Cloudflare'"'"'s header"
+        print "fastcgi_param  HTTP_EARLY_DATA    $es_early_data;"
+      } else {
+        print "fastcgi_param  HTTP_EARLY_DATA    $ssl_early_data;"
+      }
+      skip = 0; next
+    }
+    !skip { print }
+  ' "${ED_FCGI_TEMPLATE}" > "${ED_FCGI}"
+}
+run_early_data_upgrade() {
+  RUN=0
+  ES_NGINX_ROOT="${ED_ROOT}" migrate_nginx_early_data_off > /dev/null 2>&1 || RUN=$?
+}
+early_data_same() {
+  echo "$(cmp -s "${ED_CONF}" "${ED_CONF_TEMPLATE}" && echo same || echo nginx.conf) $(cmp -s "${ED_FCGI}" "${ED_FCGI_TEMPLATE}" && echo same || echo fastcgi-modified.conf)"
+}
+NGINX_T=0
+RELOADS=0
+NGINX_ACTIVE=0
+check "the templates refuse early data and set no HTTP_EARLY_DATA (Cloudflare's header passes)" \
+  "$(grep -cx '  ssl_early_data off;' "${ED_CONF_TEMPLATE}"):$(grep -c 'ssl_early_data on' "${ED_CONF_TEMPLATE}" || true):$(grep -cE '^fastcgi_param[[:space:]]+HTTP_EARLY_DATA' "${ED_FCGI_TEMPLATE}" || true)" "1:0:0"
+check "no Nginx file uses the old \$es_early_data map" "$(grep -rl 'es_early_data' "${REPO_ROOT}/config/etc/nginx" | wc -l | tr -d ' ')" "0"
+old_early_data_files map
+check "the old files have early data on and the HTTP_EARLY_DATA line" \
+  "$(grep -cx '  ssl_early_data on;' "${ED_CONF}"):$(grep -cE '^fastcgi_param +HTTP_EARLY_DATA +\$es_early_data;$' "${ED_FCGI}")" "1:1"
+run_early_data_upgrade
+check "it changes both files, and Nginx reloads once" "${RUN}:${RELOADS}" "0:1"
+check "both files are then the same as the templates" "$(early_data_same)" "same same"
+check "no backup file is left" "$(find "${ED_ROOT}" -type f | wc -l | tr -d ' ')" "2"
+run_early_data_upgrade
+check "running it again changes nothing" "${RUN}:${RELOADS}:$(early_data_same)" "0:1:same same"
+old_early_data_files ssl
+run_early_data_upgrade
+check "a server from before the map (HTTP_EARLY_DATA from \$ssl_early_data) gets the same files" "${RUN}:${RELOADS}:$(early_data_same)" "0:2:same same"
+old_early_data_files map
+cp "${ED_FCGI_TEMPLATE}" "${ED_FCGI}"
+run_early_data_upgrade
+check "only nginx.conf changes when fastcgi-modified.conf is already new" "${RUN}:${RELOADS}:$(early_data_same)" "0:3:same same"
+old_early_data_files map
+cp "${ED_CONF_TEMPLATE}" "${ED_CONF}"
+run_early_data_upgrade
+check "only fastcgi-modified.conf changes when nginx.conf is already new" "${RUN}:${RELOADS}:$(early_data_same)" "0:4:same same"
+NGINX_ACTIVE=1
+old_early_data_files map
+run_early_data_upgrade
+check "a stopped Nginx is not reloaded" "${RUN}:${RELOADS}:$(early_data_same)" "0:4:same same"
+NGINX_ACTIVE=0
+old_early_data_files map
+cp "${ED_CONF}" "${WORK}/ed-conf.before"
+cp "${ED_FCGI}" "${WORK}/ed-fcgi.before"
+NGINX_T=1
+run_early_data_upgrade
+check "a failed nginx -t is reported, and does not reload Nginx" "${RUN}:${RELOADS}" "1:4"
+check "and puts both files back" \
+  "$(cmp -s "${ED_CONF}" "${WORK}/ed-conf.before" && cmp -s "${ED_FCGI}" "${WORK}/ed-fcgi.before" && find "${ED_ROOT}" -type f | wc -l | tr -d ' ')" "2"
+NGINX_T=0
+sed -i 's/^  ssl_early_data on;$/  ssl_early_data on;  # the owner'"'"'s/' "${ED_CONF}"
+cp "${ED_CONF}" "${WORK}/ed-conf.custom"
+run_early_data_upgrade
+check "an owner's own ssl_early_data line is left alone, with an error" \
+  "${RUN}:${RELOADS}:$(cmp -s "${ED_CONF}" "${WORK}/ed-conf.custom" && cmp -s "${ED_FCGI}" "${WORK}/ed-fcgi.before" && echo same)" "1:4:same"
+rm -rf "${ED_ROOT}"
+run_early_data_upgrade
+check "a server without the files is fine, and gets none" "${RUN}:${RELOADS}:$([[ -e "${ED_ROOT}" ]] && echo created || echo absent)" "0:4:absent"
+
 echo "migrate_nginx_redirects_uncached"
 REDIRECT_DIR="${WORK}/redirects"
 REDIRECT_CONF="${REDIRECT_DIR}/nginx.conf"

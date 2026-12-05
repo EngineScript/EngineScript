@@ -566,6 +566,97 @@ function migrate_nginx_block_sensitive_files() {
 
 
 # ----------------------------------------------------------------
+# Nginx: TLS 1.3 early data (0-RTT) is refused, and Cloudflare's Early-Data header reaches PHP
+#
+# Until 2026-12-04 nginx.conf had "ssl_early_data on", although only Cloudflare connects and
+# Cloudflare's 0-RTT ends at Cloudflare; Nginx would have accepted a replayed copy of early data.
+# fastcgi-modified.conf set HTTP_EARLY_DATA itself (from a map in map-cache.conf, earlier from
+# $ssl_early_data), which replaces the header Cloudflare sends. This turns early data off and
+# removes that line, so Nginx passes Cloudflare's own "Early-Data: 1" to PHP. The map it used is
+# left in map-cache.conf, unused, until the next Nginx update writes EngineScript's files. A line
+# that is not EngineScript's own is left as it is, with an error. When Nginx's test fails, the
+# files are put back. ES_NGINX_ROOT overrides /etc/nginx.
+function migrate_nginx_early_data_off() {
+    local root="${ES_NGINX_ROOT:-/etc/nginx}"
+    local conf="${root}/nginx.conf" fcgi="${root}/globals/fastcgi-modified.conf"
+    local file changed=()
+    local -a conf_comment=(
+        '  # TLS 1.3 early data (0-RTT) is refused. Only Cloudflare connects, and Cloudflare'"'"'s 0-RTT ends at'
+        '  # Cloudflare, so nothing sends early data here; Nginx would accept a replayed copy of it, and'
+        '  # WordPress does not check for replays. A visitor'"'"'s 0-RTT request that Cloudflare accepts arrives'
+        '  # as a normal request with "Early-Data: 1", which reaches PHP as HTTP_EARLY_DATA.'
+        '  ssl_early_data off;'
+    )
+    local -a fcgi_comment=(
+        '# TLS 1.3 early data (0-RTT): no fastcgi_param here. Nginx passes the request'"'"'s own headers to'
+        '# PHP, so Cloudflare'"'"'s "Early-Data: 1" on a visitor'"'"'s 0-RTT request reaches PHP as'
+        '# HTTP_EARLY_DATA, as RFC 8470 asks (the header must not be dropped on the way). An application'
+        '# can answer such a request with 425 Too Early. A fastcgi_param HTTP_EARLY_DATA line would'
+        '# replace Cloudflare'"'"'s header.'
+    )
+    local fcgi_param_re='^fastcgi_param[[:space:]]+HTTP_EARLY_DATA[[:space:]]'
+
+    [[ -f "${conf}" ]] || return 0
+    if ! grep -qx '  ssl_early_data off;' "${conf}"; then
+        if [[ "$(grep -cx '  ssl_early_data on;' "${conf}")" != "1" ]]; then
+            echo "Error: the ssl_early_data line in ${conf} is not EngineScript's own, so it was left unchanged. Set it to \"ssl_early_data off;\", or run Update Nginx, which writes EngineScript's files." >&2
+            return 1
+        fi
+        changed+=("${conf}")
+    fi
+    if [[ -f "${fcgi}" ]] && grep -qE "${fcgi_param_re}" "${fcgi}"; then
+        changed+=("${fcgi}")
+    fi
+    [[ "${#changed[@]}" -eq 0 ]] && return 0
+
+    echo "Nginx: refusing TLS 1.3 early data, and passing Cloudflare's Early-Data header to PHP..."
+    for file in "${changed[@]}"; do
+        cp -p "${file}" "${file}.pre-early-data" || return 1
+    done
+    # Written into the files themselves, which keeps their owner and mode. awk reads the new lines
+    # from the environment, which keeps them as they are.
+    if [[ " ${changed[*]} " == *" ${conf} "* ]]; then
+        ES_LINES="$(printf '%s\n' "${conf_comment[@]}")" awk '
+            BEGIN { n = split(ENVIRON["ES_LINES"], lines, "\n") }
+            # The comment above the old line goes with it
+            $0 == "  # SSL Early Data" { held = $0; next }
+            $0 == "  ssl_early_data on;" { held = ""; for (i = 1; i <= n; i++) print lines[i]; next }
+            held != "" { print held; held = "" }
+            { print }
+        ' "${conf}.pre-early-data" > "${conf}"
+    fi
+    if [[ " ${changed[*]} " == *" ${fcgi} "* ]]; then
+        ES_LINES="$(printf '%s\n' "${fcgi_comment[@]}")" ES_PARAM_RE="${fcgi_param_re}" awk '
+            BEGIN { n = split(ENVIRON["ES_LINES"], lines, "\n") }
+            # EngineScript'"'"'s comments above the line (this one and earlier ones) go with it
+            /^# TLS 1\.3 Early Data \(0-RTT\) replay protection$/ ||
+            /^# Applications should return 425 Too Early for non-idempotent requests/ ||
+            /^# \$es_early_data \(map-cache\.conf\) is 1 for Cloudflare/ ||
+            /^# on this server'"'"'s own TLS connection; a plain \$ssl_early_data hid/ { held[++h] = $0; next }
+            $0 ~ ENVIRON["ES_PARAM_RE"] { h = 0; for (i = 1; i <= n; i++) print lines[i]; next }
+            { for (i = 1; i <= h; i++) print held[i]; h = 0; print }
+            END { for (i = 1; i <= h; i++) print held[i] }
+        ' "${fcgi}.pre-early-data" > "${fcgi}"
+    fi
+
+    if ! grep -qx '  ssl_early_data off;' "${conf}" || { [[ -f "${fcgi}" ]] && grep -qE "${fcgi_param_re}" "${fcgi}"; } \
+        || ! nginx -t > /dev/null 2>&1; then
+        for file in "${changed[@]}"; do
+            mv -f "${file}.pre-early-data" "${file}"
+        done
+        echo "Error: Nginx's files could not be changed, so they were put back: TLS 1.3 early data is still accepted. Set \"ssl_early_data off;\" in ${conf}, remove the HTTP_EARLY_DATA line from ${fcgi}, run nginx -t, and reload Nginx." >&2
+        return 1
+    fi
+    for file in "${changed[@]}"; do
+        rm -f "${file}.pre-early-data"
+    done
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}
+
+
+# ----------------------------------------------------------------
 # Nginx: no redirect is cached
 #
 # nginx.conf kept 301 and 302 redirects out of the FastCGI cache, but 303, 307, and 308 fell

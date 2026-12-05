@@ -86,6 +86,8 @@ ONE_TIME_UPGRADES=(
   migrate_nginx_php_missing_404
   # Nginx: backup copies, database dumps, logs, and wp-config.php are refused (security)
   migrate_nginx_block_sensitive_files
+  # Nginx: TLS 1.3 early data refused; Cloudflare's Early-Data header reaches PHP (security)
+  migrate_nginx_early_data_off
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then
