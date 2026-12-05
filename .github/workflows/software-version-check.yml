@@ -391,6 +391,16 @@ jobs:
             lookup_failed "WP-CLI"
           fi
 
+          # acme.sh: the newest release (tag 3.1.7); servers install exactly ACME_SH_VER, from its
+          # signed git tag (install_acme_sh_release)
+          github_api object "repos/acmesh-official/acme.sh/releases/latest"
+          LATEST_ACME_SH=$(echo "$GITHUB_ANSWER" | jq -r '.tag_name // empty' | sed 's/^v//')
+          if [[ "$LATEST_ACME_SH" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+            check_version "ACME_SH_VER" "$LATEST_ACME_SH"
+          else
+            lookup_failed "acme.sh"
+          fi
+
           # The README's version table, from enginescript-variables.txt. This runs on every check, not
           # only when a version changed here, so a version changed by hand reaches the README too.
           sed -i -E \
@@ -408,6 +418,7 @@ jobs:
             -e "s#^(\\|Font Awesome[^|]*\\|)[^|]*#\1$(get_current_version FONTAWESOME_VER)#" \
             -e "s#^(\\|TinyFileManager[^|]*\\|)[^|]*#\1$(get_current_version TINYFILEMANAGER_VER)#" \
             -e "s#^(\\|WP-CLI\\|)[^|]*#\1$(get_current_version WP_CLI_VER)#" \
+            -e "s#^(\\|ACME.sh\\|)[^|]*#\1$(get_current_version ACME_SH_VER)#" \
             README.md
 
           # The README's Current Notices section, from notices.txt. Notices end by date, so this runs
@@ -462,6 +473,8 @@ jobs:
                 -e "s/^ZLIB_RS_VER=\"[^\"]*\"/ZLIB_RS_VER=\"$(get_current_version ZLIB_RS_VER)\"/" \
                 -e "s/^ES_SE_PLUGIN_VER=\"[^\"]*\"/ES_SE_PLUGIN_VER=\"$(get_current_version ES_SE_PLUGIN_VER)\"/" \
                 -e "s/^ES_SO_PLUGIN_VER=\"[^\"]*\"/ES_SO_PLUGIN_VER=\"$(get_current_version ES_SO_PLUGIN_VER)\"/" \
+                -e "s/^WP_CLI_VER=\"[^\"]*\"/WP_CLI_VER=\"$(get_current_version WP_CLI_VER)\"/" \
+                -e "s/^ACME_SH_VER=\"[^\"]*\"/ACME_SH_VER=\"$(get_current_version ACME_SH_VER)\"/" \
                 .github/ci-config/enginescript-variables-ci.txt
             fi
           else

@@ -53,6 +53,9 @@ debug_pause "phpMyAdmin"
 # Update WP-CLI
 run_step "WP-CLI" /usr/local/bin/enginescript/scripts/update/wp-cli-update.sh
 
+# Update acme.sh (the pinned release in ACME_SH_VER)
+run_step "acme.sh" /usr/local/bin/enginescript/scripts/update/acme-update.sh
+
 # Update WP-Scan
 run_step "WP-Scan" gem update wpscan --no-document
 

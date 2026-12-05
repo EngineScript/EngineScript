@@ -263,16 +263,14 @@ create_nginx_vhost() {
 create_ssl_certificate() {
   local DOMAIN="$1"
   
-  # Create Origin Certificate
-  SSL_KEYLENGTH="ec-256"
-  if [[ "${HIGH_SECURITY_SSL}" == "1" ]]; then
-    SSL_KEYLENGTH="ec-384"
-  fi
-
   mkdir -p "/etc/nginx/ssl/${DOMAIN}" || return 1
 
   # Issue SSL Certificate
-  if ! /root/.acme.sh/acme.sh --issue --force --dns dns_cf --server zerossl -d "${DOMAIN}" -d "admin.${DOMAIN}" -d "*.${DOMAIN}" -k "${SSL_KEYLENGTH}"; then
+  # An ECDSA P-384 key, the size Chrome, Let's Encrypt, and ZeroSSL recommend for a site's own key.
+  # --always-force-new-domain-key gives each renewal a new key; without it acme.sh keeps the same
+  # private key for as long as the site exists.
+  if ! /root/.acme.sh/acme.sh --issue --force --dns dns_cf --server zerossl -d "${DOMAIN}" -d "admin.${DOMAIN}" -d "*.${DOMAIN}" \
+      -k ec-384 --always-force-new-domain-key; then
     echo "Error: acme.sh could not issue a certificate for ${DOMAIN} (see its output above)." >&2
     return 1
   fi

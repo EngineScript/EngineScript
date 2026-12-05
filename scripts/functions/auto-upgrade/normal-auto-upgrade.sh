@@ -88,6 +88,12 @@ ONE_TIME_UPGRADES=(
   migrate_nginx_block_sensitive_files
   # Nginx: TLS 1.3 early data refused; Cloudflare's Early-Data header reaches PHP (security)
   migrate_nginx_early_data_off
+  # acme.sh: the pinned release from its signed git tag, without its daily self-upgrade (security)
+  migrate_acme_sh_release
+  # Site certificates: an ECDSA P-384 key, new at each renewal (from the next renewal)
+  migrate_acme_p384_keys
+  # Install options: HIGH_SECURITY_SSL is gone (every site gets a P-384 key)
+  remove_high_security_ssl_option
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then

@@ -197,7 +197,7 @@ EngineScript includes a web-based admin control panel at `https://admin.yourdoma
 |Software|Version|Source|
 |-|-|-|
 |**Certificate Management**|||
-|ACME.sh||<https://get.acme.sh>|
+|ACME.sh|3.1.7|<https://github.com/acmesh-official/acme.sh>|
 |**Web Server**|||
 |NGINX MAINLINE|1.31.10|<https://nginx.org/en/download.html>|
 |NGINX CACHE PURGE|3.0.4|<https://github.com/nginx-modules/ngx_cache_purge>|

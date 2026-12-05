@@ -683,6 +683,87 @@ rm -rf "${ED_ROOT}"
 run_early_data_upgrade
 check "a server without the files is fine, and gets none" "${RUN}:${RELOADS}:$([[ -e "${ED_ROOT}" ]] && echo created || echo absent)" "0:4:absent"
 
+echo "migrate_acme_sh_release"
+ACME_CALLS="${WORK}/acme-calls"
+update_acme_sh_release() { printf '%s\n' "$1" >> "${ACME_CALLS}"; }
+migrate_acme_sh_release > /dev/null
+ES_ACME_HOME="${WORK}/other-acme" migrate_acme_sh_release > /dev/null
+check "it brings acme.sh to the pinned release (update_acme_sh_release), in /root/.acme.sh or ES_ACME_HOME" \
+  "$(paste -sd' ' - < "${ACME_CALLS}")" "/root/.acme.sh ${WORK}/other-acme"
+unset -f update_acme_sh_release
+source "${REPO_ROOT}/scripts/functions/shared/enginescript-common.sh"
+
+echo "migrate_acme_p384_keys"
+KEYS_HOME="${WORK}/acme-keys"
+mkdir -p "${KEYS_HOME}/old.test_ecc" "${KEYS_HOME}/high.test_ecc" "${KEYS_HOME}/done.test_ecc" "${KEYS_HOME}/bare.test_ecc"
+printf "Le_Domain='old.test'\nLe_Alt='admin.old.test,*.old.test'\nLe_Keylength='ec-256'\nLe_ReloadCmd='systemctl reload nginx'\n" > "${KEYS_HOME}/old.test_ecc/old.test.conf"
+printf "Le_Domain='high.test'\nLe_Keylength='ec-384'\n" > "${KEYS_HOME}/high.test_ecc/high.test.conf"
+printf "Le_Domain='done.test'\nLe_Keylength='ec-384'\nLe_ForceNewDomainKey='1'\n" > "${KEYS_HOME}/done.test_ecc/done.test.conf"
+printf "Le_Domain='bare.test'\n" > "${KEYS_HOME}/bare.test_ecc/bare.test.conf"
+printf "[req_distinguished_name]\nLe_Keylength='ec-256'\n" > "${KEYS_HOME}/old.test_ecc/old.test.csr.conf"
+chmod 600 "${KEYS_HOME}/old.test_ecc/old.test.conf"
+cp "${KEYS_HOME}/done.test_ecc/done.test.conf" "${WORK}/done.before"
+keys_of() { grep -E '^Le_(Keylength|ForceNewDomainKey)=' "$1" | sort | paste -sd' ' -; }
+RUN=0
+ES_ACME_HOME="${KEYS_HOME}" migrate_acme_p384_keys > /dev/null 2>&1 || RUN=$?
+check "every site gets a P-384 key, new at each renewal, once" \
+  "${RUN}:$(keys_of "${KEYS_HOME}/old.test_ecc/old.test.conf"):$(keys_of "${KEYS_HOME}/high.test_ecc/high.test.conf"):$(keys_of "${KEYS_HOME}/bare.test_ecc/bare.test.conf")" \
+  "0:Le_ForceNewDomainKey='1' Le_Keylength='ec-384':Le_ForceNewDomainKey='1' Le_Keylength='ec-384':Le_ForceNewDomainKey='1' Le_Keylength='ec-384'"
+check "the site's other settings and its file mode are kept" \
+  "$(grep -c -e "^Le_Alt='admin.old.test,\*.old.test'$" -e "^Le_ReloadCmd='systemctl reload nginx'$" "${KEYS_HOME}/old.test_ecc/old.test.conf"):$(stat -c %a "${KEYS_HOME}/old.test_ecc/old.test.conf")" "2:600"
+check "a site already set is left as it is, and acme.sh's other files are not touched" \
+  "$(cmp -s "${KEYS_HOME}/done.test_ecc/done.test.conf" "${WORK}/done.before" && echo same):$(grep -c "ec-256" "${KEYS_HOME}/old.test_ecc/old.test.csr.conf")" "same:1"
+cp "${KEYS_HOME}/old.test_ecc/old.test.conf" "${WORK}/old.after"
+ES_ACME_HOME="${KEYS_HOME}" migrate_acme_p384_keys > /dev/null 2>&1 || RUN=$?
+check "running it again changes nothing" "${RUN}:$(cmp -s "${KEYS_HOME}/old.test_ecc/old.test.conf" "${WORK}/old.after" && echo same)" "0:same"
+RUN=0
+ES_ACME_HOME="${WORK}/no-acme" migrate_acme_p384_keys > /dev/null 2>&1 || RUN=$?
+check "a server without acme.sh certificates is fine" "${RUN}" "0"
+
+echo "remove_high_security_ssl_option"
+OPT_FILE="${WORK}/options.txt"
+OPT_TEMPLATE="${REPO_ROOT}/config/home/enginescript-install-options.txt"
+# The options file before 2026-12-04: the template with the HIGH_SECURITY_SSL block after Adminer
+old_options_file() {
+  awk -v value="${1:-0}" '
+    { print }
+    /^INSTALL_ADMINER=/ {
+      getline; print
+      print "## High Security SSL ##"
+      print "# Controls the SSL certificate key length for all new domains."
+      print "# 0 = Normal security (EC-256, 256-bit ECDSA certificate, fast and secure for most sites)"
+      print "# 1 = High security (EC-384, 384-bit ECDSA certificate, stronger encryption, slightly slower, recommended for high-security environments)"
+      print "# Nginx allows TLS 1.2 and TLS 1.3 either way."
+      print "#"
+      print "# If unsure, leave as 0. Set to 1 only if you require maximum SSL strength."
+      print "HIGH_SECURITY_SSL=" value
+      print ""
+    }
+  ' "${OPT_TEMPLATE}" > "${OPT_FILE}"
+}
+run_options_upgrade() {
+  RUN=0
+  ENGINESCRIPT_INSTALL_OPTIONS_FILE="${OPT_FILE}" remove_high_security_ssl_option > /dev/null 2>&1 || RUN=$?
+}
+check "the template has no HIGH_SECURITY_SSL" "$(grep -c 'HIGH_SECURITY_SSL\|High Security SSL' "${OPT_TEMPLATE}" || true)" "0"
+old_options_file 1
+check "the old file has the option and its description" "$(grep -c '^HIGH_SECURITY_SSL=1$' "${OPT_FILE}"):$(grep -c '^## High Security SSL ##$' "${OPT_FILE}")" "1:1"
+run_options_upgrade
+check "the option and its description go, and the file is then the same as the template" \
+  "${RUN}:$(cmp -s "${OPT_FILE}" "${OPT_TEMPLATE}" && echo same)" "0:same"
+check "no backup file is left" "$(find "${WORK}" -maxdepth 1 -name 'options.txt*' | wc -l | tr -d ' ')" "1"
+run_options_upgrade
+check "running it again changes nothing" "${RUN}:$(cmp -s "${OPT_FILE}" "${OPT_TEMPLATE}" && echo same)" "0:same"
+old_options_file 0
+sed -i 's/^INSTALL_HTTP3=0$/INSTALL_HTTP3=1/' "${OPT_FILE}"
+sed -i '/^## High Security SSL ##$/,/^# If unsure/d' "${OPT_FILE}"
+run_options_upgrade
+check "a lone HIGH_SECURITY_SSL line goes too, and the owner's other settings stay" \
+  "${RUN}:$(grep -c 'HIGH_SECURITY_SSL' "${OPT_FILE}" || true):$(grep -c '^INSTALL_HTTP3=1$' "${OPT_FILE}")" "0:0:1"
+rm -f "${OPT_FILE}"
+run_options_upgrade
+check "a server without the options file is fine" "${RUN}" "0"
+
 echo "migrate_nginx_redirects_uncached"
 REDIRECT_DIR="${WORK}/redirects"
 REDIRECT_CONF="${REDIRECT_DIR}/nginx.conf"

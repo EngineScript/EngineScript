@@ -22,7 +22,11 @@ RUN="bash /usr/local/bin/enginescript/scripts/functions/cron/run-job.sh"
 
 # Tool Updates
 ${RUN} update/wp-cli-update.sh
+${RUN} update/acme-update.sh
 ${RUN} update/wordfence-cli-update.sh
+
+# Certificates: renew early any certificate that still chains to a CA with a P-256 key
+${RUN} functions/cron/certificate-chain-check.sh
 
 # Permissions and Security
 ${RUN} functions/cron/permissions.sh

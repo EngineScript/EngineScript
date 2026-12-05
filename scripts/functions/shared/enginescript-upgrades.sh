@@ -657,6 +657,84 @@ function migrate_nginx_early_data_off() {
 
 
 # ----------------------------------------------------------------
+# acme.sh: the pinned, signed release, without its daily self-upgrade
+#
+# Until 2026-12-04 servers installed acme.sh from get.acme.sh and let it upgrade itself every
+# day, from its unsigned master branch. This installs the release in ACME_SH_VER from its signed
+# git tag and turns the self-upgrade off (update_acme_sh_release); the daily maintenance does the
+# same from now on. ES_ACME_HOME overrides /root/.acme.sh.
+function migrate_acme_sh_release() {
+    update_acme_sh_release "${ES_ACME_HOME:-/root/.acme.sh}"
+}
+
+
+# ----------------------------------------------------------------
+# Site certificates: an ECDSA P-384 key, new at each renewal
+#
+# Sites created before 2026-12-04 have ECDSA P-256 keys (P-384 with HIGH_SECURITY_SSL=1), and
+# acme.sh kept each site's key for good. This sets each site's acme.sh settings to a P-384 key
+# (Le_Keylength) and a new key at every renewal (Le_ForceNewDomainKey, which
+# --always-force-new-domain-key saves), as vhost creation now does. acme.sh reads both from the
+# site's file when it renews, so the next renewal, within about 30 days, issues the certificate
+# for a new P-384 key. ES_ACME_HOME overrides /root/.acme.sh.
+function migrate_acme_p384_keys() {
+    local home="${ES_ACME_HOME:-/root/.acme.sh}" conf dir domain failures=0
+
+    for conf in "${home}"/*_ecc/*.conf; do
+        dir="${conf%/*}"
+        domain="${dir##*/}"
+        domain="${domain%_ecc}"
+        [[ -f "${conf}" && "${conf}" == "${dir}/${domain}.conf" ]] || continue
+        if grep -qx "Le_Keylength='ec-384'" "${conf}" && grep -qx "Le_ForceNewDomainKey='1'" "${conf}"; then
+            continue
+        fi
+        echo "${domain}: the next certificate renewal uses a new ECDSA P-384 key..."
+        # Written into the file itself, which keeps its owner and mode (root only)
+        if ! sed -i -e '/^Le_Keylength=/d' -e '/^Le_ForceNewDomainKey=/d' "${conf}" \
+            || ! printf "Le_Keylength='ec-384'\nLe_ForceNewDomainKey='1'\n" >> "${conf}"; then
+            echo "Error: could not change ${conf}; ${domain} keeps its current key at the next renewal." >&2
+            failures=1
+        fi
+    done
+    return "${failures}"
+}
+
+
+# ----------------------------------------------------------------
+# Install options: HIGH_SECURITY_SSL is gone
+#
+# The option only chose the key of new sites' certificates (P-384 instead of P-256). Every site now
+# gets a P-384 key, so the option and its description are removed from the options file. Other
+# lines are kept. ENGINESCRIPT_INSTALL_OPTIONS_FILE overrides the file.
+function remove_high_security_ssl_option() {
+    local options_file="${ENGINESCRIPT_INSTALL_OPTIONS_FILE:-/home/EngineScript/enginescript-install-options.txt}"
+    local backup
+
+    [[ -f "${options_file}" ]] && grep -q '^HIGH_SECURITY_SSL=' "${options_file}" || return 0
+    echo "Removing HIGH_SECURITY_SSL from ${options_file} (every site now gets a P-384 key)..."
+    backup="${options_file}.pre-high-security-ssl"
+    cp -p "${options_file}" "${backup}" || return 1
+    # The block from its heading to the option, when the heading is there; otherwise the option alone
+    awk '
+        /^## High Security SSL ##$/ { held = 1; block = $0; next }
+        held && /^HIGH_SECURITY_SSL=/ { held = 0; block = ""; skip_blank = 1; next }
+        held && /^(#|$)/ { block = block "\n" $0; next }
+        held { print block; held = 0; block = "" }
+        /^HIGH_SECURITY_SSL=/ { next }
+        skip_blank && /^$/ { skip_blank = 0; next }
+        { skip_blank = 0; print }
+        END { if (held) print block }
+    ' "${backup}" > "${options_file}" || { mv -f "${backup}" "${options_file}"; return 1; }
+    if grep -q '^HIGH_SECURITY_SSL=' "${options_file}"; then
+        mv -f "${backup}" "${options_file}"
+        echo "Error: HIGH_SECURITY_SSL could not be removed from ${options_file}; it no longer does anything." >&2
+        return 1
+    fi
+    rm -f "${backup}"
+}
+
+
+# ----------------------------------------------------------------
 # Nginx: no redirect is cached
 #
 # nginx.conf kept 301 and 302 redirects out of the FastCGI cache, but 303, 307, and 308 fell
