@@ -1,0 +1,7 @@
+# The acme.sh maintainer's release signing key, as published in acme.sh's own allowed_signers
+# file (https://github.com/acmesh-official/acme.sh/blob/master/allowed_signers). Release tags are
+# signed with it from 3.1.6 on. install_acme_sh_release installs a release only when its git tag
+# verifies against this copy (git verify-tag with gpg.ssh.allowedSignersFile), so a change to the
+# key in the acme.sh repository does not change what EngineScript trusts.
+# Fingerprint: SHA256:M60qVafm/NUywQHXAkoQcj2v6KgkfrdSXv6mPejUUeE
+github@neilpang.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBTjI0HBJn3uhfT2DsNcFybfAZi3ADbIacMpz1BItKdB

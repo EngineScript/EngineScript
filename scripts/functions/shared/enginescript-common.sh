@@ -1022,6 +1022,163 @@ function install_wp_cli_release() {
 
 
 # ----------------------------------------------------------------
+# Install the acme.sh release ACME_SH_VER (enginescript-variables.txt), for the install and the
+# daily update. The release's git tag is cloned from GitHub. It must be a signed tag that verifies
+# against the acme.sh maintainer's SSH key, which EngineScript keeps
+# (scripts/install/acme/acme-sh-allowed-signers); the files checked out must be the tag's commit,
+# and the script must report that version. Only then does acme.sh's own --install copy it into
+# the acme.sh folder, which keeps the account, the certificates, and their settings; an existing
+# install keeps its cron job and shell alias. acme.sh's daily self-upgrade, which installs its
+# unsigned master branch, is turned off: a new release reaches servers when EngineScript's
+# version check raises ACME_SH_VER. ES_ACME_SH_REPO and ES_ACME_SH_SIGNERS override the
+# repository and the key file for tests.
+# Usage: install_acme_sh_release [<acme.sh folder>]   (default /root/.acme.sh)
+function install_acme_sh_release() {
+    local home="${1:-/root/.acme.sh}" version="${ACME_SH_VER:-}"
+    local repo="${ES_ACME_SH_REPO:-https://github.com/acmesh-official/acme.sh.git}"
+    local signers="${ES_ACME_SH_SIGNERS:-/usr/local/bin/enginescript/scripts/install/acme/acme-sh-allowed-signers}"
+    local work reported status=0
+    local -a install_args=(--install --home "${home}")
+
+    if [[ ! "${version}" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+        echo "Error: ACME_SH_VER (\"${version}\") is not an acme.sh release version; acme.sh was not changed." >&2
+        return 1
+    fi
+    work="$(mktemp -d)" || return 1
+
+    if ! git -c advice.detachedHead=false clone --quiet --depth 1 --branch "${version}" "${repo}" "${work}/src" > "${work}/clone.log" 2>&1; then
+        echo "Error: acme.sh ${version} could not be downloaded from ${repo}; acme.sh was not changed." >&2
+        sed 's/^/  /' "${work}/clone.log" >&2
+        status=1
+    # A lightweight tag has no signature to check; verify-tag needs the tag object
+    elif [[ "$(git -C "${work}/src" cat-file -t "refs/tags/${version}" 2> /dev/null)" != "tag" ]] \
+        || ! git -C "${work}/src" -c gpg.ssh.allowedSignersFile="${signers}" verify-tag "${version}" > /dev/null 2>&1; then
+        echo "Error: the git tag of acme.sh ${version} is not signed with the acme.sh release key; acme.sh was not changed." >&2
+        status=1
+    elif [[ "$(git -C "${work}/src" rev-parse HEAD)" != "$(git -C "${work}/src" rev-parse "${version}^{commit}")" ]]; then
+        echo "Error: the files checked out are not those of the acme.sh ${version} tag; acme.sh was not changed." >&2
+        status=1
+    elif reported="$(sed -n 's/^VER=//p' "${work}/src/acme.sh" | head -n 1)" && [[ "${reported}" != "${version}" ]]; then
+        echo "Error: the downloaded acme.sh reports version \"${reported}\", not ${version}; acme.sh was not changed." >&2
+        status=1
+    else
+        # An existing install keeps its own cron job and the alias in root's shell profile
+        [[ -x "${home}/acme.sh" ]] && install_args+=(--nocron --noprofile)
+        if ! (cd "${work}/src" && ./acme.sh "${install_args[@]}") > "${work}/install.log" 2>&1; then
+            echo "Error: acme.sh ${version} could not be installed into ${home}:" >&2
+            sed 's/^/  /' "${work}/install.log" >&2
+            status=1
+        elif ! disable_acme_sh_auto_upgrade "${home}"; then
+            status=1
+        else
+            echo "acme.sh ${version} installed (signed release tag checked)."
+        fi
+    fi
+    rm -rf "${work}"
+    return "${status}"
+}
+
+
+# ----------------------------------------------------------------
+# Turn off acme.sh's daily self-upgrade (AUTO_UPGRADE in its account.conf), which would replace
+# the pinned release with acme.sh's master branch from its cron job.
+# Usage: disable_acme_sh_auto_upgrade [<acme.sh folder>]   (default /root/.acme.sh)
+function disable_acme_sh_auto_upgrade() {
+    local conf="${1:-/root/.acme.sh}/account.conf"
+    if grep -qx "AUTO_UPGRADE='0'" "${conf}" 2> /dev/null && [[ "$(grep -c '^AUTO_UPGRADE=' "${conf}")" == "1" ]]; then
+        return 0
+    fi
+    if [[ -f "${conf}" ]]; then
+        sed -i '/^AUTO_UPGRADE=/d' "${conf}" || return 1
+    fi
+    printf "AUTO_UPGRADE='0'\n" >> "${conf}" || { echo "Error: could not turn off acme.sh's self-upgrade in ${conf}." >&2; return 1; }
+}
+
+
+# ----------------------------------------------------------------
+# The acme.sh version installed in an acme.sh folder (its VER line), or nothing.
+# Usage: acme_sh_installed_version [<acme.sh folder>]   (default /root/.acme.sh)
+function acme_sh_installed_version() {
+    sed -n 's/^VER=//p' "${1:-/root/.acme.sh}/acme.sh" 2> /dev/null | head -n 1
+}
+
+
+# ----------------------------------------------------------------
+# Bring acme.sh to the pinned release ACME_SH_VER, for the daily update and Update Server Tools:
+# a server on any other version (including acme.sh's master branch, which its self-upgrade
+# installs) gets the release, and the self-upgrade stays off either way. A server without acme.sh
+# is left alone (es.install installs it).
+# Usage: update_acme_sh_release [<acme.sh folder>]   (default /root/.acme.sh)
+function update_acme_sh_release() {
+    local home="${1:-/root/.acme.sh}" installed
+    if [[ ! -x "${home}/acme.sh" ]]; then
+        echo "acme.sh is not installed in ${home}, so it was not updated."
+        return 0
+    fi
+    installed="$(acme_sh_installed_version "${home}")"
+    if [[ "${installed}" == "${ACME_SH_VER:-}" ]]; then
+        echo "acme.sh ${installed} is up to date."
+        disable_acme_sh_auto_upgrade "${home}"
+        return
+    fi
+    echo "acme.sh ${installed:-(unknown version)} -> ${ACME_SH_VER:-}"
+    install_acme_sh_release "${home}"
+}
+
+
+# ----------------------------------------------------------------
+# The key types of the CA certificates in a chain file (the issuing CA and any cross-signs), as
+# "P-256", "P-384", or "RSA", one per line in the file's order.
+# Usage: certificate_chain_ca_keys <ca.pem>
+function certificate_chain_ca_keys() {
+    openssl crl2pkcs7 -nocrl -certfile "$1" 2> /dev/null | openssl pkcs7 -print_certs -text -noout 2> /dev/null \
+        | awk '
+            /^ *Certificate:$/ { if (seen) print key; seen = 1; key = "RSA" }
+            /NIST CURVE: P-[0-9]+/ { key = $NF }
+            /ASN1 OID: prime256v1/ && key == "RSA" { key = "P-256" }
+            /ASN1 OID: secp384r1/ && key == "RSA" { key = "P-384" }
+            END { if (seen) print key }
+        '
+}
+
+
+# ----------------------------------------------------------------
+# Safety net for Chrome's distrust of CA keys that use ECDSA P-256 (from 2027-03-15, also for
+# certificates issued earlier). ZeroSSL issued every ECDSA certificate from a CA with a P-256 key
+# until it moved to new P-384 CAs in December 2026; the normal renewal (about every 30 days)
+# brings the new chain. From ES_P256_RENEW_FROM on, a site whose installed chain still has a CA
+# with a P-256 key, and whose certificate is at least 7 days old, is renewed now (with its saved
+# settings, so with the P-384 key). A certificate younger than that came from the CA that issues
+# today, and renewing it again would bring the same chain. ES_ACME_HOME, ES_NGINX_SSL_DIR, and
+# ES_TODAY (YYYY-MM-DD) override the folders and the date for tests.
+# Usage: renew_p256_ca_certificates
+function renew_p256_ca_certificates() {
+    local home="${ES_ACME_HOME:-/root/.acme.sh}" ssl_dir="${ES_NGINX_SSL_DIR:-/etc/nginx/ssl}"
+    local today="${ES_TODAY:-$(date -u +%F)}" from="${ES_P256_RENEW_FROM:-2026-12-21}"
+    local conf dir domain issued age failures=0
+
+    [[ "${today}" < "${from}" ]] && return 0
+    for conf in "${home}"/*_ecc/*.conf; do
+        dir="${conf%/*}"
+        domain="${dir##*/}"
+        domain="${domain%_ecc}"
+        [[ -f "${conf}" && "${conf}" == "${dir}/${domain}.conf" ]] || continue
+        [[ -f "${ssl_dir}/${domain}/ca.pem" && -f "${ssl_dir}/${domain}/cert.pem" ]] || continue
+        certificate_chain_ca_keys "${ssl_dir}/${domain}/ca.pem" | grep -qx 'P-256' || continue
+        issued="$(openssl x509 -noout -startdate -in "${ssl_dir}/${domain}/cert.pem" 2> /dev/null)" || continue
+        age=$(( ($(date -u -d "${today}" +%s) - $(date -u -d "${issued#notBefore=}" +%s)) / 86400 ))
+        [[ "${age}" -ge 7 ]] || continue
+        echo "${domain}: its certificate chains to a CA with a P-256 key, which Chrome stops trusting on 2027-03-15. Renewing it now..."
+        if ! "${home}/acme.sh" --renew -d "${domain}" --ecc --force; then
+            echo "Error: the certificate of ${domain} could not be renewed; the current one stays in place. See ${home}/acme.sh.log" >&2
+            failures=1
+        fi
+    done
+    return "${failures}"
+}
+
+
+# ----------------------------------------------------------------
 # Install or update EngineScript's own plugins (Site Exporter and Site Optimizer, at the versions
 # in enginescript-variables.txt) in one or more sites, when INSTALL_ENGINESCRIPT_PLUGINS=1. Each
 # zip is downloaded and checked once. It is extracted beside the plugin's folder, which is then
@@ -2438,7 +2595,6 @@ ENGINESCRIPT_SETTING_NAMES=(
     "ADMIN_SUBDOMAIN"
     "INSTALL_PHPMYADMIN"
     "INSTALL_ADMINER"
-    "HIGH_SECURITY_SSL"
     "INSTALL_HTTP3"
     "PHP_VERSION_OVERRIDE"
     "AUTOMATIC_LOSSLESS_IMAGE_OPTIMIZATION"
