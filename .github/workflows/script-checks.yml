@@ -80,6 +80,7 @@ jobs:
           - nginx-unsafe-files
           - notices
           - one-time-upgrades
+          - origin-checks
           - php-package-lists
           - php-upload-progress
           - php-version

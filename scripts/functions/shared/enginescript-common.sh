@@ -1179,6 +1179,233 @@ function renew_p256_ca_certificates() {
 
 
 # ----------------------------------------------------------------
+# A site certificate's key and its issuing CA's key, from the files acme.sh installs
+# (<dir>/cert.pem and <dir>/ca.pem), as "key P-384, issuing CA key P-384". A CA with a P-256 key
+# gets a note: Chrome stops trusting it on 2027-03-15, so renew_p256_ca_certificates renews the
+# certificate early. Returns 1 when the folder has no certificate.
+# Usage: site_certificate_keys <dir>
+function site_certificate_keys() {
+    local dir="$1" own ca
+    [[ -f "${dir}/cert.pem" ]] || return 1
+    own="$(openssl x509 -noout -text -in "${dir}/cert.pem" 2> /dev/null | sed -n 's/^ *NIST CURVE: //p' | head -n 1)"
+    ca="$(certificate_chain_ca_keys "${dir}/ca.pem" | head -n 1)"
+    printf 'key %s, issuing CA key %s%s\n' "${own:-RSA}" "${ca:-unknown}" \
+        "$([[ "${ca}" == P-256 ]] && echo ' (renewed early: Chrome stops trusting it on 2027-03-15)')"
+}
+
+
+# ----------------------------------------------------------------
+# The top-level server blocks of Nginx files, read without running nginx -T. One line per block,
+# tab-separated: "<file>:<line>", then these fields (nginx_server_block_field reads one):
+#   tls        yes when the block listens on 443 with "ssl" or "quic". A commented QUIC listener
+#              counts, since INSTALL_HTTP3=1 turns it on.
+#   quic       yes, commented, or no
+#   plain      the ports it listens on without TLS (comma-separated), or "-"
+#   default    yes when a listener is the default_server
+#   sslshared  yes when it includes ssl/sslshared.conf
+#   client_ca  its ssl_client_certificate file, or "-"
+#   verify     its own ssl_verify_client value, or "-" (then sslshared.conf's applies, if included)
+#   reject     its own ssl_reject_handshake value, or "-"
+#   redirect   yes when it has "return 301 https://..." (the port 80 server)
+# Directives inside location blocks are not read: none of these can be set there.
+# Usage: nginx_server_blocks <file>...
+function nginx_server_blocks() {
+    awk '
+        function flush() {
+            printf "%s\ttls=%s\tquic=%s\tplain=%s\tdefault=%s\tsslshared=%s\tclient_ca=%s\tverify=%s\treject=%s\tredirect=%s\n", \
+                start, tls, quic, (plain == "" ? "-" : plain), dflt, shared, ca, verify, reject, redirect
+            start = ""
+        }
+        FNR == 1 { depth = 0; start = "" }
+        {
+            raw = $0
+            line = raw
+            sub(/(^|[[:space:]])#.*$/, "", line)
+            if (depth == 0 && line ~ /^[[:space:]]*server[[:space:]]*\{/) {
+                start = FILENAME ":" FNR
+                tls = "no"; quic = "no"; plain = ""; dflt = "no"; shared = "no"; ca = "-"; verify = "-"; reject = "-"; redirect = "no"
+            }
+            if (start != "" && depth == 1) {
+                commented = 0
+                text = line
+                if (raw ~ /^[[:space:]]*#[[:space:]]*listen[[:space:]]/) {
+                    commented = 1
+                    text = raw
+                    sub(/^[[:space:]]*#[[:space:]]*/, "", text)
+                    sub(/;.*$/, "", text)
+                }
+                sub(/^[[:space:]]+/, "", text)
+                sub(/[[:space:]]*;[[:space:]]*$/, "", text)
+                n = split(text, f, /[[:space:]]+/)
+                if (f[1] == "listen") {
+                    port = f[2]
+                    sub(/^.*:/, "", port)
+                    has_ssl = 0
+                    has_quic = 0
+                    for (i = 3; i <= n; i++) {
+                        if (f[i] == "ssl") has_ssl = 1
+                        if (f[i] == "quic") has_quic = 1
+                        if (f[i] == "default_server" && !commented) dflt = "yes"
+                    }
+                    if (has_quic && !commented) quic = "yes"
+                    if (has_quic && commented && quic == "no") quic = "commented"
+                    if (port == "443" && (has_quic || (has_ssl && !commented))) tls = "yes"
+                    if (!commented && !has_ssl && !has_quic && index("," plain ",", "," port ",") == 0) {
+                        plain = (plain == "" ? port : plain "," port)
+                    }
+                } else if (f[1] == "include" && f[2] ~ /(^|\/)ssl\/sslshared\.conf$/) {
+                    shared = "yes"
+                } else if (f[1] == "ssl_client_certificate") {
+                    ca = f[2]
+                } else if (f[1] == "ssl_verify_client") {
+                    verify = f[2]
+                } else if (f[1] == "ssl_reject_handshake") {
+                    reject = f[2]
+                } else if (f[1] == "return" && f[2] == "301" && f[3] ~ /^https:\/\//) {
+                    redirect = "yes"
+                }
+            }
+            depth += gsub(/\{/, "{", line) - gsub(/\}/, "}", line)
+            if (start != "" && depth == 0) flush()
+        }
+    ' "$@"
+}
+
+# One field of a nginx_server_blocks line.
+# Usage: nginx_server_block_field <line> <field>
+function nginx_server_block_field() {
+    local value="${1#*$'\t'"$2"=}"
+    printf '%s\n' "${value%%$'\t'*}"
+}
+
+
+# ----------------------------------------------------------------
+# es.debug's origin checks: who can reach this server's sites, read from its files as Centmin
+# Mod's web-origin-audit does (no nginx -T, no configuration printed, no network calls, no
+# overall grade). What cannot be read is "unknown". Prints "<check><TAB><result>" lines.
+# ES_NGINX_DIR, ES_SITES_LIST, and ES_TODAY (YYYY-MM-DD) override the Nginx folder, the site list,
+# and the date for tests; a test can also replace ufw with a function.
+# Usage: origin_checks
+function origin_checks() {
+    local nginx_dir="${ES_NGINX_DIR:-/etc/nginx}" today="${ES_TODAY:-$(date -u +%F)}"
+    local SITES=() site name file result refreshed age ranges ufw_out open_ports shared_verify
+    local block verify ca subject part
+
+    # The Cloudflare ranges whose CF-Connecting-IP header Nginx takes as the visitor's address
+    file="${nginx_dir}/globals/cloudflare.conf"
+    if [[ -r "${file}" ]] && refreshed="$(date -u -r "${file}" +%F 2> /dev/null)"; then
+        ranges="$(grep -cE '^[[:space:]]*set_real_ip_from ' "${file}" || true)"
+        age=$(( ($(date -u -d "${today}" +%s) - $(date -u -d "${refreshed}" +%s)) / 86400 ))
+        result="${ranges} ranges, refreshed ${refreshed}"
+        if [[ "${age}" -gt 45 ]]; then
+            result+=" (${age} days ago: the list is refreshed on the 1st of each month, so check root's crontab)"
+        fi
+    else
+        result="unknown (${file} is missing)"
+    fi
+    printf '%s\t%s\n' "Cloudflare ranges trusted for visitor addresses" "${result}"
+
+    # Ports 80 and 443 in the firewall
+    if ! command -v ufw > /dev/null 2>&1; then
+        result="unknown (ufw is not installed)"
+    elif ! ufw_out="$(ufw status 2> /dev/null)"; then
+        result="unknown (ufw status failed)"
+    elif grep -q '^Status: inactive' <<< "${ufw_out}"; then
+        result="UFW is off: every port is open to every address"
+    elif ! grep -q '^Status: active' <<< "${ufw_out}"; then
+        result="unknown"
+    else
+        open_ports="$(awk '
+            {
+                for (i = 2; i <= NF && $i != "ALLOW"; i++) ;
+                if (i > NF) next
+                from = $(i + 1)
+                if (from == "IN") from = $(i + 2)
+                if (from != "Anywhere") next
+                to = $1
+                sub(/\/(tcp|udp)$/, "", to)
+                if (to == "Anywhere") { p80 = 1; p443 = 1; next }
+                n = split(to, p, ",")
+                for (j = 1; j <= n; j++) { if (p[j] == "80") p80 = 1; if (p[j] == "443") p443 = 1 }
+            }
+            END { if (p80 && p443) print "80 and 443"; else if (p80) print "80"; else if (p443) print "443" }
+        ' <<< "${ufw_out}")"
+        case "${open_ports}" in
+            "") result="ports 80 and 443 open only to the addresses UFW lists" ;;
+            80) result="port 80 open to every address (it only redirects to HTTPS); 443 only to the addresses UFW lists" ;;
+            443) result="port 443 open to every address: the client certificate (below) is what keeps everyone but Cloudflare out" ;;
+            *) result="ports 80 and 443 open to every address: the client certificate (below) is what keeps everyone but Cloudflare out" ;;
+        esac
+    fi
+    printf '%s\t%s\n' "Firewall" "${result}"
+
+    # HTTP/3: the default server holds the QUIC listeners
+    file="${nginx_dir}/admin/admin.localhost.conf"
+    if [[ ! -r "${file}" ]]; then
+        result="unknown (${file} is missing)"
+    elif grep -qE '^[[:space:]]*listen[[:space:]][^;]*[[:space:]]quic([[:space:];]|$)' "${file}"; then
+        result="on (UDP port 443). Cloudflare connects to origins over TCP, so only direct connections use it"
+    else
+        result="off"
+    fi
+    printf '%s\t%s\n' "HTTP/3 (QUIC) listener" "${result}"
+
+    # Each site and its admin subdomain: is a client certificate required, and from which CA
+    shared_verify="$(sed -n 's/^[[:space:]]*ssl_verify_client[[:space:]][[:space:]]*\([^;[:space:]]*\)[[:space:]]*;.*/\1/p' "${nginx_dir}/ssl/sslshared.conf" 2> /dev/null | tail -n 1)"
+    es_sites
+    if [[ "${#SITES[@]}" -eq 0 ]]; then
+        printf '%s\t%s\n' "Sites" "none yet"
+    fi
+    for site in "${SITES[@]}"; do
+        for name in "${site}" "admin.${site}"; do
+            if [[ "${name}" == "admin.${site}" ]]; then
+                file="${nginx_dir}/admin/${name}.conf"
+            else
+                file="${nginx_dir}/sites-enabled/${name}.conf"
+            fi
+            result=""
+            if [[ ! -r "${file}" ]]; then
+                result="unknown (${file} is missing)"
+            else
+                while IFS= read -r block; do
+                    [[ "$(nginx_server_block_field "${block}" tls)" == "yes" ]] || continue
+                    verify="$(nginx_server_block_field "${block}" verify)"
+                    if [[ "${verify}" == "-" && "$(nginx_server_block_field "${block}" sslshared)" == "yes" ]]; then
+                        verify="${shared_verify:-unknown}"
+                    elif [[ "${verify}" == "-" ]]; then
+                        verify="off"
+                    fi
+                    if [[ "${verify}" == "on" ]]; then
+                        part="client certificate required"
+                    elif [[ "${verify}" == "unknown" ]]; then
+                        part="client certificate unknown (sslshared.conf is missing or does not set ssl_verify_client)"
+                    else
+                        part="client certificate NOT required (ssl_verify_client ${verify}): anyone can connect directly"
+                    fi
+                    ca="$(nginx_server_block_field "${block}" client_ca)"
+                    if [[ "${ca}" == "-" ]]; then
+                        part+="; no CA file set"
+                    elif ! subject="$(openssl x509 -noout -subject -in "${ca}" 2> /dev/null)"; then
+                        part+="; CA unknown (${ca} is missing or not a certificate)"
+                    elif [[ "${subject}" == *"origin-pull.cloudflare.net"* ]]; then
+                        part+="; Cloudflare's shared origin pull CA (any Cloudflare zone pointed at this server passes)"
+                    else
+                        subject="$(sed -n 's/.*CN *= *\([^,\/]*\).*/\1/p' <<< "${subject}")"
+                        part+="; own CA (${subject:-no common name})"
+                    fi
+                    result+="${result:+ / }${part}"
+                done < <(nginx_server_blocks "${file}")
+                result="${result:-no HTTPS server block}"
+            fi
+            printf '%s\t%s\n' "${name}" "${result}"
+        done
+        result="$(site_certificate_keys "${nginx_dir}/ssl/${site}")" || result="unknown (no certificate in ${nginx_dir}/ssl/${site})"
+        printf '%s\t%s\n' "${site} certificate" "${result}"
+    done
+}
+
+
+# ----------------------------------------------------------------
 # Install or update EngineScript's own plugins (Site Exporter and Site Optimizer, at the versions
 # in enginescript-variables.txt) in one or more sites, when INSTALL_ENGINESCRIPT_PLUGINS=1. Each
 # zip is downloaded and checked once. It is extracted beside the plugin's folder, which is then
