@@ -13,9 +13,9 @@ MARIADB_VER="12.3.4"
 # updates, and Update MariaDB when the admin keeps it). Empty: no previous series is updated.
 MARIADB_PREV_VER="11.8.10"
 NGINX_HEADER_VER="0.42"
-NGINX_PURGE_VER="3.0.4"
+NGINX_PURGE_VER="4.0.2"
 NGINX_VER="1.31.10"
-OPENSSL_VER="4.1.0"
+OPENSSL_VER="4.1.1"
 PCRE2_VER="10.49"
 PHP_VER="8.5"
 SUPPORTED_PHP_VERSIONS=(
@@ -40,8 +40,8 @@ AUTO_UPDATE_DELAY_DAYS=1
 NGINX_BUILD_REV="1"
 
 # EngineScript Plugins
-ES_SE_PLUGIN_VER="2.1.2"
-ES_SO_PLUGIN_VER="2.2.0"
+ES_SE_PLUGIN_VER="2.1.3"
+ES_SO_PLUGIN_VER="2.3.0"
 
 # Frontend Dependencies
 ES_DASHBOARD_VER="$(date +"%m.%d.%Y")"

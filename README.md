@@ -200,10 +200,10 @@ EngineScript includes a web-based admin control panel at `https://admin.yourdoma
 |ACME.sh|3.1.7|<https://github.com/acmesh-official/acme.sh>|
 |**Web Server**|||
 |NGINX MAINLINE|1.31.10|<https://nginx.org/en/download.html>|
-|NGINX CACHE PURGE|3.0.4|<https://github.com/nginx-modules/ngx_cache_purge>|
+|NGINX CACHE PURGE|4.0.2|<https://github.com/nginx-modules/ngx_cache_purge>|
 |NGINX HEADERS MORE|0.42|<https://github.com/openresty/headers-more-nginx-module>|
 |NGINX BROTLI|Latest|<https://github.com/google/ngx_brotli>|
-|OPENSSL|4.1.0|<https://www.openssl.org/source/>|
+|OPENSSL|4.1.1|<https://www.openssl.org/source/>|
 |PCRE2|10.49|<https://github.com/PCRE2Project/pcre2/releases>|
 |ZLIB|1.4|<https://github.com/madler/zlib>|
 |**Application Server**|||
@@ -222,8 +222,8 @@ EngineScript includes a web-based admin control panel at `https://admin.yourdoma
 |**Content Management System (CMS)**|||
 |WORDPRESS|Latest|<https://wordpress.org>|
 |PLUGIN: Action Scheduler *(optional)*||<https://wordpress.org/plugins/action-scheduler/>|
-|PLUGIN: EngineScript Site Exporter *(optional)*|2.1.2|[https://github.com/EngineScript/enginescript-site-exporter](https://github.com/EngineScript/enginescript-site-exporter)|
-|PLUGIN: EngineScript Site Optimizer *(optional)*|2.2.0|[https://github.com/EngineScript/enginescript-site-optimizer](https://github.com/EngineScript/enginescript-site-optimizer)|
+|PLUGIN: EngineScript Site Exporter *(optional)*|2.1.3|[https://github.com/EngineScript/enginescript-site-exporter](https://github.com/EngineScript/enginescript-site-exporter)|
+|PLUGIN: EngineScript Site Optimizer *(optional)*|2.3.0|[https://github.com/EngineScript/enginescript-site-optimizer](https://github.com/EngineScript/enginescript-site-optimizer)|
 |PLUGIN: MariaDB Health Checks *(highly recommended)*||<https://wordpress.org/plugins/mariadb-health-checks/>|
 |PLUGIN: Nginx Helper *(required)*||<https://wordpress.org/plugins/nginx-helper/>|
 |PLUGIN: Performance Lab *(optional)*||<https://wordpress.org/plugins/performance-lab/>|
