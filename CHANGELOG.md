@@ -8,7 +8,8 @@ Changes are organized by date, with the most recent changes listed first.
 
 ### 🔄 CHANGED
 
-- **New domains get Cloudflare's Automatic HTTPS Rewrites turned off:** with it on, Cloudflare unpacks every page to rewrite `http://` links and compresses it again itself, so your server's Brotli never reached visitors. WordPress already writes `https://` links for a site served over HTTPS. Domains you added before keep their setting; to turn it off, go to SSL/TLS >> Edge Certificates in Cloudflare. Cloudflare also re-compresses pages when Email Address Obfuscation (Scrape Shield) or Rocket Loader is on.
+- **New domains get Cloudflare's Automatic HTTPS Rewrites turned off:** with it on, Cloudflare unpacks every page to rewrite `http://` links and compresses it again itself, so your server's Brotli never reached visitors. WordPress already writes `https://` links for a site served over HTTPS. Domains you added before keep their setting; to turn it off, go to SSL/TLS >> Edge Certificates in Cloudflare.
+- **New and imported domains get Cloudflare's Email Address Obfuscation turned off:** Cloudflare turns it on by default. To hide email addresses, it rewrites every page the same way, so the server's Brotli did not reach visitors either. Domains you added before keep their setting; to turn it off, go to Security >> Settings in Cloudflare and search for Email Address Obfuscation. Rocket Loader and Cloudflare's JavaScript detections still make Cloudflare re-compress pages when they are on.
 
 ## 2026-12-04
 

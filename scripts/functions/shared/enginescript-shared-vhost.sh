@@ -489,6 +489,11 @@ configure_cloudflare_settings() {
       # WordPress already writes https:// links for a site served over HTTPS.
       cf_apply "${ZONE_ID}" "Automatic HTTPS Rewrites: off" PATCH "/settings/automatic_https_rewrites" '{"value":"off"}'
 
+      # Scrape Shield: Email Address Obfuscation. Off, for the same reason: Cloudflare rewrites every
+      # page to hide email addresses, so it decompresses the page and compresses it again itself.
+      # Cloudflare turns it on by default.
+      cf_apply "${ZONE_ID}" "Email Address Obfuscation: off" PATCH "/settings/email_obfuscation" '{"value":"off"}'
+
       # Origin Server Section: Authenticated Origin Pulls (per zone)
       cf_apply "${ZONE_ID}" "Authenticated Origin Pulls (zone): on" PUT "/origin_tls_client_auth/settings" '{"enabled": true}' && CF_AOP_ON=1
         
