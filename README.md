@@ -100,7 +100,7 @@ Cloudflare passes the server's Brotli or Gzip responses on to visitors as they a
 
 - Email Obfuscation
 - Rocket Loader
-- Automatic HTTPS Rewrites (EngineScript turns it on, so `http://` links in a page become `https://`; Cloudflare compresses those HTML pages itself)
+- Automatic HTTPS Rewrites
 
 For more information, see [This is Brotli from Origin](https://blog.cloudflare.com/this-is-brotli-from-origin/).
 

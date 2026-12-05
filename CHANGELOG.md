@@ -4,6 +4,12 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-05
+
+### 🔄 CHANGED
+
+- **New domains get Cloudflare's Automatic HTTPS Rewrites turned off:** with it on, Cloudflare unpacks every page to rewrite `http://` links and compresses it again itself, so your server's Brotli never reached visitors. WordPress already writes `https://` links for a site served over HTTPS. Domains you added before keep their setting; to turn it off, go to SSL/TLS >> Edge Certificates in Cloudflare. Cloudflare also re-compresses pages when Email Address Obfuscation (Scrape Shield) or Rocket Loader is on.
+
 ## 2026-12-04
 
 ### 🔒 SECURITY

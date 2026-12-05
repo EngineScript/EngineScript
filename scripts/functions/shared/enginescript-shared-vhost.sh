@@ -484,8 +484,10 @@ configure_cloudflare_settings() {
       # Edge Certificates Section: TLS 1.3
       cf_apply "${ZONE_ID}" "TLS 1.3: on" PATCH "/settings/tls_1_3" '{"value":"on"}'
 
-      # Edge Certificates Section: Automatic HTTPS Rewrites
-      cf_apply "${ZONE_ID}" "Automatic HTTPS Rewrites: on" PATCH "/settings/automatic_https_rewrites" '{"value":"on"}'
+      # Edge Certificates Section: Automatic HTTPS Rewrites. Off: rewriting a page makes Cloudflare
+      # decompress it and compress it again, so the server's Brotli no longer reaches visitors.
+      # WordPress already writes https:// links for a site served over HTTPS.
+      cf_apply "${ZONE_ID}" "Automatic HTTPS Rewrites: off" PATCH "/settings/automatic_https_rewrites" '{"value":"off"}'
 
       # Origin Server Section: Authenticated Origin Pulls (per zone)
       cf_apply "${ZONE_ID}" "Authenticated Origin Pulls (zone): on" PUT "/origin_tls_client_auth/settings" '{"enabled": true}' && CF_AOP_ON=1
