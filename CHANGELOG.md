@@ -16,6 +16,14 @@ Changes are organized by date, with the most recent changes listed first.
 ### ✨ NEW
 
 - **Certificates that chain to a P-256 CA are renewed early:** Chrome stops trusting certificates whose issuing CA has an ECDSA P-256 key on 2027-03-15, including ones issued earlier. Every ZeroSSL ECDSA certificate came from such a CA until ZeroSSL's move to P-384 CAs in December 2026. Your visitors never see your server's certificate (only Cloudflare does), and normal renewals bring the new chain, but from 2026-12-21 the daily maintenance also renews early any certificate that still chains to a P-256 CA. SSL Certificate Expiry under Domain Configuration Tools in `es.menu` now also shows each certificate's key and its CA's key.
+- **`es.debug` shows who can reach your server directly:** a new Origin Checks section reports:
+  - how many Cloudflare address ranges Nginx trusts for visitors' real addresses, and when the list was last refreshed;
+  - whether your firewall leaves ports 80 and 443 open to every address;
+  - whether HTTP/3 is on;
+  - for each site and its admin subdomain, whether Nginx requires Cloudflare's client certificate, and whether that certificate is Cloudflare's shared one, which any Cloudflare account's zone can present;
+  - each site certificate's key, and its CA's key.
+
+  It reads your server's files only. It shows no configuration and makes no outside connections, so the report stays safe to paste into a GitHub issue.
 
 ### 🐛 FIXES
 

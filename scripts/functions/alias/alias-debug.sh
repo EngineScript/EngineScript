@@ -298,6 +298,14 @@ PQ_COUNTS="$(key_exchange_counts /var/log/domains/admin.*-nginx-access.log | hea
 debug_print "Cloudflare's recent requests to the admin sites | ${PQ_COUNTS:-none logged yet}" \
   "| Cloudflare's recent requests to the admin sites (key exchange, requests) | \`${PQ_COUNTS:-none logged yet}\` |"
 
+# Origin checks: who can reach the sites without going through Cloudflare, read from the files
+debug_print "\n#### Origin Checks\n" "\n#### Origin Checks\n"
+debug_print "| Check | Result |" "| Check | Result |"
+debug_print "|-------|--------|" "|-------|--------|"
+while IFS=$'\t' read -r origin_check origin_result; do
+  debug_print "${origin_check} | ${origin_result}" "| ${origin_check} | ${origin_result} |"
+done < <(origin_checks)
+
 # PHP Details
 debug_print "\n### PHP Configuration\n" "\n### PHP Configuration\n"
 debug_print "Version:\n\`\`\`" "Version:\n\`\`\`"

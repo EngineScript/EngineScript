@@ -29,12 +29,9 @@ show_certificate() {
 # The key of a site's certificate and of the CA that issued it. Chrome stops trusting certificates
 # from a CA with a P-256 key on 2027-03-15; the daily maintenance renews such a certificate early.
 show_certificate_keys() {
-  local dir="$1" own ca
-  [[ -f "${dir}/cert.pem" ]] || return
-  own="$(openssl x509 -noout -text -in "${dir}/cert.pem" 2> /dev/null | sed -n 's/^ *NIST CURVE: //p' | head -n 1)"
-  ca="$(certificate_chain_ca_keys "${dir}/ca.pem" | head -n 1)"
-  printf '  %-44s key %s, issuing CA key %s%s\n' "" "${own:-RSA}" "${ca:-unknown}" \
-    "$([[ "${ca}" == P-256 ]] && echo ' (renewed early: Chrome stops trusting it on 2027-03-15)')"
+  local keys
+  keys="$(site_certificate_keys "$1")" || return 0
+  printf '  %-44s %s\n' "" "${keys}"
 }
 
 # The certificate of every site, and the Cloudflare certificate that origin pulls are checked with

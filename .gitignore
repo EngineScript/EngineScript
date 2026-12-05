@@ -1,4 +1,5 @@
 # Local private files
+.claude/
 AGENTS.md
 CLAUDE.md
 .github/copilot-instructions.md
