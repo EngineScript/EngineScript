@@ -413,7 +413,7 @@ run_hidden_upgrade
 check "it adds the rule, and Nginx reloads once" "${RUN}:${RELOADS}" "0:1"
 check "the file is then the same as the template" "$(cmp -s "${HIDDEN_MAPS}" "${MAPS_TEMPLATE}" && echo same)" "same"
 check "the rule is in the \$es_uploads_php map, below the uploads rule" \
-  "$(sed -n '/^map \$uri \$es_uploads_php {/,/^}/p' "${HIDDEN_MAPS}" | grep -nxF -e "${HIDDEN_LINE}" | cut -d: -f1)" "4"
+  "$(sed -n '/^map \$uri \$es_uploads_php {/,/^}/p' "${HIDDEN_MAPS}" | grep -nxF -e "${HIDDEN_LINE}" | cut -d: -f1)" "7"
 check "no backup file is left" "$(find "${HIDDEN_DIR}" -type f | wc -l | tr -d ' ')" "1"
 run_hidden_upgrade
 check "running it again changes nothing" "${RUN}:${RELOADS}:$(cmp -s "${HIDDEN_MAPS}" "${MAPS_TEMPLATE}" && echo same)" "0:1:same"
@@ -445,6 +445,154 @@ for path in /.env /.git/config /.git /wp-content/.htaccess /blog/.user.ini /.wel
 done
 for path in /.well-known/acme-challenge/token /.well-known/traffic-advice /.well-known / /index.php /wp-content/uploads/a.b.jpg /file..jpg /wp-includes/js/jquery/jquery.min.js; do
   check "served: ${path}" "$(grep -cP -e "${HIDDEN_RE}" <<< "${path}" || true)" "0"
+done
+
+echo "migrate_nginx_block_sensitive_files"
+SENS_DIR="${WORK}/sensitive"
+SENS_MAPS="${SENS_DIR}/map-cache.conf"
+SENS_WP_CONFIG='  "~*/wp-config\.php"                     2;'
+SENS_UNSAFE_FIRST='  "~*\.(?:asc|aspx?|bak|bash|bat|blade(\.php)?|cfg|cgi|cmd|conf|csh|dll|dump|engine|env|exe|git(ignore)?|hg|inc|info|ini|install|jsp|log|lua|make|md|mdb|module|old|orig(inal)?|out|pem|pl|po|profile|py|rdf|save|sh|svn|swo|swp|test|theme|tpl|twig|woa|xtmpl)$" 2;'
+mkdir -p "${SENS_DIR}"
+# The map on $uri, as it is in a file
+uri_map() { sed -n '/^map \$uri \$es_uploads_php {$/,/^}$/p' "$1"; }
+# The file before 2026-12-04, with the option's rules where the template has them: the template
+# without the always-on block (its two comment lines and four rules)
+old_sensitive_file() {
+  awk '
+    /^  # Always on: backup and editor copies/ { skip = 1 }
+    !skip { print }
+    skip && index($0, "/wp-config") { skip = 0 }
+  ' "${MAPS_TEMPLATE}" > "${SENS_MAPS}"
+}
+# The same file as servers have it before the next Nginx update: the map on $uri ends with the
+# hidden-file rule (the option's rules are in the $request_uri map there)
+old_layout_file() {
+  old_sensitive_file
+  cp "${SENS_MAPS}" "${SENS_MAPS}.tmp"
+  ES_HIDDEN="${HIDDEN_LINE}" awk '
+    /^map \$uri \$es_uploads_php \{$/ { in_map = 1 }
+    in_map && /^}$/ { in_map = 0; drop = 0 }
+    !drop { print }
+    in_map && $0 == ENVIRON["ES_HIDDEN"] { drop = 1 }
+  ' "${SENS_MAPS}.tmp" > "${SENS_MAPS}"
+  rm -f "${SENS_MAPS}.tmp"
+}
+run_sensitive_upgrade() {
+  RUN=0
+  ES_NGINX_GLOBALS="${SENS_DIR}" NGINX_BLOCK_UNSAFE_FILES="${UNSAFE:-0}" migrate_nginx_block_sensitive_files > /dev/null 2>&1 || RUN=$?
+}
+NGINX_T=0
+RELOADS=0
+NGINX_ACTIVE=0
+nginx() { return "${NGINX_T}"; }
+systemctl() {
+  case "$1" in
+    is-active) return "${NGINX_ACTIVE}" ;;
+    reload) RELOADS=$((RELOADS + 1)) ;;
+  esac
+  return 0
+}
+check "the template has the always-on rules once, in the map on \$uri, right below the hidden-file rule" \
+  "$(uri_map "${MAPS_TEMPLATE}" | grep -nxF -e "${HIDDEN_LINE}" -e "${SENS_WP_CONFIG}" | cut -d: -f1 | paste -sd' ' -):$(grep -cxF -e "${SENS_WP_CONFIG}" "${MAPS_TEMPLATE}")" "7 13:1"
+check "the \$request_uri map refuses nothing now (the option's rules moved to the map on \$uri)" \
+  "$(sed -n '/^map \$request_uri \$es_request_uri {$/,/^}$/p' "${MAPS_TEMPLATE}" | grep -cE '^ *#?"[^"]*" +2;' || true)" "0"
+check "nginx-block.conf no longer reads the \$request_uri map" \
+  "$(grep -c 'es_request_uri' "${REPO_ROOT}/config/etc/nginx/globals/nginx-block.conf" || true)" "0"
+old_sensitive_file
+check "the old file has none of the always-on rules" "$(grep -cF -e '/wp-config\.php"' -e '\.sql(' -e '/error_log)' "${SENS_MAPS}" || true)" "0"
+run_sensitive_upgrade
+check "it adds the rules, and Nginx reloads once" "${RUN}:${RELOADS}" "0:1"
+check "the file is then the same as the template" "$(cmp -s "${SENS_MAPS}" "${MAPS_TEMPLATE}" && echo same)" "same"
+check "no backup file is left" "$(find "${SENS_DIR}" -type f | wc -l | tr -d ' ')" "1"
+run_sensitive_upgrade
+check "running it again changes nothing" "${RUN}:${RELOADS}:$(cmp -s "${SENS_MAPS}" "${MAPS_TEMPLATE}" && echo same)" "0:1:same"
+NGINX_ACTIVE=1
+old_sensitive_file
+run_sensitive_upgrade
+check "a stopped Nginx is not reloaded" "${RUN}:${RELOADS}:$(cmp -s "${SENS_MAPS}" "${MAPS_TEMPLATE}" && echo same)" "0:1:same"
+NGINX_ACTIVE=0
+old_sensitive_file
+printf '\n# The owner'"'"'s own map\nmap $host $es_custom {\n  default 0;\n}\n' >> "${SENS_MAPS}"
+run_sensitive_upgrade
+check "a file with the owner's own changes gets the rules, and keeps them" \
+  "${RUN}:${RELOADS}:$(grep -cxF -e "${SENS_WP_CONFIG}" "${SENS_MAPS}"):$(grep -c 'es_custom' "${SENS_MAPS}")" "0:2:1:1"
+old_sensitive_file
+cp "${SENS_MAPS}" "${WORK}/sensitive.before"
+NGINX_T=1
+run_sensitive_upgrade
+check "a failed nginx -t is reported, and does not reload Nginx" "${RUN}:${RELOADS}" "1:2"
+check "and puts the file back" "$(cmp -s "${SENS_MAPS}" "${WORK}/sensitive.before" && find "${SENS_DIR}" -type f | wc -l | tr -d ' ')" "1"
+NGINX_T=0
+grep -vxF -e "${HIDDEN_LINE}" "${WORK}/sensitive.before" > "${SENS_MAPS}"
+cp "${SENS_MAPS}" "${WORK}/sensitive.custom"
+run_sensitive_upgrade
+check "a map without EngineScript's hidden-file rule is left alone, with an error" \
+  "${RUN}:${RELOADS}:$(cmp -s "${SENS_MAPS}" "${WORK}/sensitive.custom" && echo same)" "1:2:same"
+
+echo "migrate_nginx_block_sensitive_files with NGINX_BLOCK_UNSAFE_FILES=1"
+UNSAFE=1
+old_layout_file
+check "the old layout has none of the option's rules in the map on \$uri" "$(uri_map "${SENS_MAPS}" | grep -c 'asc|aspx' || true)" "0"
+run_sensitive_upgrade
+check "it adds the always-on rules and the option's six, and Nginx reloads once" \
+  "${RUN}:${RELOADS}:$(uri_map "${SENS_MAPS}" | grep -cE '^  "[^"]*" +2;')" "0:3:12"
+check "the option's rules follow the last always-on rule, switched on" \
+  "$(uri_map "${SENS_MAPS}" | grep -nxF -e "${SENS_WP_CONFIG}" -e "${SENS_UNSAFE_FIRST}" | cut -d: -f1 | paste -sd' ' -)" "13 15"
+# The six rules as nginx-misc.sh switches them on in the template
+sed -n '/^if \[\[ "${NGINX_BLOCK_UNSAFE_FILES}" == "1" \]\]; then$/,/^fi$/p' "${REPO_ROOT}/scripts/install/nginx/nginx-misc.sh" \
+  | sed "s|/etc/nginx/globals/map-cache.conf|${WORK}/sensitive.misc|" > "${WORK}/sensitive-misc.sh"
+cp "${MAPS_TEMPLATE}" "${WORK}/sensitive.misc"
+NGINX_BLOCK_UNSAFE_FILES=1 bash -eu "${WORK}/sensitive-misc.sh"
+check "they are the same six lines nginx-misc.sh switches on" \
+  "$(diff <(uri_map "${SENS_MAPS}" | grep -E '^  "[^"]*" +2;' | tail -n 6) <(uri_map "${WORK}/sensitive.misc" | grep -E '^  "[^"]*" +2;' | tail -n 6) && echo same)" "same"
+run_sensitive_upgrade
+check "running it again changes nothing" "${RUN}:${RELOADS}" "0:3"
+cp "${WORK}/sensitive.misc" "${SENS_MAPS}"
+run_sensitive_upgrade
+check "a file Update Nginx already wrote with the option on is left as it is" \
+  "${RUN}:${RELOADS}:$(cmp -s "${SENS_MAPS}" "${WORK}/sensitive.misc" && echo same)" "0:3:same"
+old_sensitive_file
+cp "${SENS_MAPS}" "${WORK}/sensitive.optin"
+UNSAFE=0
+run_sensitive_upgrade
+check "with the option off, the option's rules stay off" \
+  "${RUN}:$(uri_map "${SENS_MAPS}" | grep -cxF -e "${SENS_UNSAFE_FIRST}" || true)" "0:0"
+UNSAFE=1
+cp "${MAPS_TEMPLATE}" "${SENS_MAPS}"
+run_sensitive_upgrade
+check "the option turned on later adds its rules once, below the always-on ones" \
+  "${RUN}:$(uri_map "${SENS_MAPS}" | grep -cxF -e "${SENS_UNSAFE_FIRST}"):$(uri_map "${SENS_MAPS}" | grep -nxF -e "${SENS_UNSAFE_FIRST}" | cut -d: -f1)" "0:1:15"
+UNSAFE=0
+# nginx and systemctl stay defined: the tests below use them as they are
+rm -f "${SENS_MAPS}"
+run_sensitive_upgrade
+check "a server without the file is fine" "${RUN}" "0"
+
+# The always-on rules against paths ($uri: decoded, without the query string). "~*" is a
+# case-insensitive PCRE, as grep -Pi is. The Site Exporter's download goes through
+# /wp-admin/admin-post.php (PHP streams the .zip from a folder outside the site), so it stays
+# served; its .sql.gz and .tar.gz parts are only inside that .zip.
+mapfile -t SENS_RES < <(uri_map "${MAPS_TEMPLATE}" | awk '/^  # Always on: backup and editor copies/ { on = 1; next } on && /^$/ { exit } on' \
+  | sed -n 's/^  "~\*\(.*\)" *2;$/\1/p')
+check "four always-on patterns" "${#SENS_RES[@]}" "4"
+sensitive_matches() {
+  local re hits=0
+  for re in "${SENS_RES[@]}"; do
+    grep -qPi -e "${re}" <<< "$1" && hits=$((hits + 1))
+  done
+  echo "${hits}"
+}
+for path in /wp-config.php /WP-Config.PHP /wp-config.php.bak /wp-config.php~ /wp-config.php.save /wp-config.phpold \
+  /blog/wp-config.php /index.php~ /wp-content/themes/x/functions.php.orig /x.swp /x.SWO /site.old /backup.sql /db/site.sql.gz \
+  /x.sql.zst /x.sql.zip /x.SQL.XZ /wp-content/debug.log /wp-content/uploads/wc-logs/fatal-errors-2026-12-04-abc123.log \
+  /error_log /wp-admin/error_log; do
+  check "refused: ${path}" "$([[ "$(sensitive_matches "${path}")" -ge 1 ]] && echo refused || echo served)" "refused"
+done
+for path in / /index.php /wp-login.php /wp-config-sample.php /blog/ /catalog/ /changelog/ /backup/ /blog/sql-tips/ \
+  /my-old-post/ /a.oldschool /x.sqlite /wp-content/uploads/2026/12/photo.jpg /sitemap.xml /wp-sitemap.xml /feed/ \
+  /wp-content/plugins/x/readme.txt /wp-includes/js/jquery/jquery.min.js /wp-content/uploads/x.log.jpg /logs/ /error_log/x \
+  /wp-admin/admin-post.php /example-com_enginescript_20261204-120000.zip; do
+  check "served: ${path}" "$(sensitive_matches "${path}")" "0"
 done
 
 echo "migrate_nginx_redirects_uncached"

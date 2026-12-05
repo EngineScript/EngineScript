@@ -481,6 +481,91 @@ function migrate_nginx_block_hidden_files() {
 
 
 # ----------------------------------------------------------------
+# Nginx: backup copies, database dumps, logs, and wp-config.php are refused
+#
+# Until 2026-12-04 Nginx served files such as wp-config.php.bak, backup.sql, and
+# wp-content/debug.log to anyone who asked. This adds their rules to the $es_uploads_php map in
+# map-cache.conf, below the hidden-file rule; nginx-block.conf already answers that map's 2 with a
+# 403. With NGINX_BLOCK_UNSAFE_FILES=1 it also adds that option's six rules to the same map, which
+# reads the decoded path: in their old place, the $request_uri map, URL-encoded names and query
+# strings got past them. The next Nginx update writes EngineScript's files, which have the rules
+# in their new place. A map without EngineScript's hidden-file rule is left as it is, with an
+# error. When Nginx's test fails, the file is put back. ES_NGINX_GLOBALS overrides
+# /etc/nginx/globals.
+function migrate_nginx_block_sensitive_files() {
+    local maps="${ES_NGINX_GLOBALS:-/etc/nginx/globals}/map-cache.conf"
+    local backup="${maps}.pre-sensitive-files"
+    local add_always="" add_unsafe=""
+    # The lines as in the current map-cache.conf (awk reads them from the environment, which keeps
+    # their backslashes)
+    local hidden='  "~/\.(?!well-known(?:/|$))"             2;'
+    local wp_config='  "~*/wp-config\.php"                     2;'
+    local -a always=(
+        '  # Always on: backup and editor copies, database dumps, logs (wp-content/debug.log, the WooCommerce'
+        '  # wc-logs folder, PHP error_log files), and wp-config.php or any copy of it.'
+        '  "~*(?:~|\.(?:bak|old|orig|save|swp|swo))$" 2;'
+        '  "~*\.sql(?:\.(?:gz|bz2|xz|zst|zip))?$"  2;'
+        '  "~*(?:\.log|/error_log)$"               2;'
+        "${wp_config}"
+    )
+    # The option's six rules, switched on (nginx-misc.sh removes their # in the same way)
+    local -a unsafe=(
+        '  # Unsafe files: on because NGINX_BLOCK_UNSAFE_FILES=1 in the install options'
+        '  "~*\.(?:asc|aspx?|bak|bash|bat|blade(\.php)?|cfg|cgi|cmd|conf|csh|dll|dump|engine|env|exe|git(ignore)?|hg|inc|info|ini|install|jsp|log|lua|make|md|mdb|module|old|orig(inal)?|out|pem|pl|po|profile|py|rdf|save|sh|svn|swo|swp|test|theme|tpl|twig|woa|xtmpl)$" 2;'
+        '  "~*(Gemfile|Gruntfile|auth|composer|composer/installed|package|package-lock|yarn)\.(?:json|lock)$" 2;'
+        '  "~*(changelog|example|installation|legalnotice|license|readme|wp-config)\.(?:html?|md|php|rst|txt)$" 2;'
+        '  "~*gems\.(?:rb|locked)?$"               2;'
+        '  "~*/wp-content/updraft/"                2;  # Updraft'
+        '  "~*/wp-content/uploads/.*\.(?:js|[ps]?html?|swf|tpl)$" 2;'
+    )
+
+    [[ -f "${maps}" ]] || return 0
+    grep -qxF -e "${wp_config}" "${maps}" || add_always="$(printf '%s\n' "${always[@]}")"
+    # The option's first rule, switched on, inside the map on $uri
+    if [[ "${NGINX_BLOCK_UNSAFE_FILES:-0}" == "1" ]] \
+        && ! sed -n '/^map \$uri \$es_uploads_php {$/,/^}$/p' "${maps}" | grep -qxF -e "${unsafe[1]}"; then
+        add_unsafe="$(printf '%s\n' "${unsafe[@]}")"
+    fi
+    [[ -z "${add_always}" && -z "${add_unsafe}" ]] && return 0
+    if [[ "$(grep -cxF -e "${hidden}" "${maps}")" != "1" ]]; then
+        echo "Error: ${maps} does not have EngineScript's rule for hidden files, so it was left unchanged and backup copies, database dumps, and logs are still served. Run Update Nginx, which writes EngineScript's files." >&2
+        return 1
+    fi
+
+    echo "Nginx: refusing backup copies, database dumps, logs, and wp-config.php..."
+    cp -p "${maps}" "${backup}" || return 1
+    # Written into the file itself, which keeps its owner and mode. The new rules follow the
+    # hidden-file rule; the option's rules follow the last always-on rule.
+    ES_HIDDEN="${hidden}" ES_WP_CONFIG="${wp_config}" ES_ALWAYS="${add_always}" ES_UNSAFE="${add_unsafe}" awk '
+        BEGIN {
+            n_always = split(ENVIRON["ES_ALWAYS"], always, "\n")
+            n_unsafe = split(ENVIRON["ES_UNSAFE"], unsafe, "\n")
+        }
+        { print }
+        $0 == ENVIRON["ES_HIDDEN"] && n_always {
+            for (i = 1; i <= n_always; i++) print always[i]
+            for (i = 1; i <= n_unsafe; i++) print unsafe[i]
+        }
+        $0 == ENVIRON["ES_WP_CONFIG"] && !n_always {
+            for (i = 1; i <= n_unsafe; i++) print unsafe[i]
+        }
+    ' "${backup}" > "${maps}"
+
+    if ! grep -qxF -e "${wp_config}" "${maps}" \
+        || { [[ -n "${add_unsafe}" ]] && ! grep -qxF -e "${unsafe[1]}" "${maps}"; } \
+        || ! nginx -t > /dev/null 2>&1; then
+        mv -f "${backup}" "${maps}"
+        echo "Error: ${maps} could not be changed, so it was put back: backup copies, database dumps, and logs are still served. Run Update Nginx, which writes EngineScript's files, or add the rules from EngineScript's map-cache.conf to the \$es_uploads_php map, run nginx -t, and reload Nginx." >&2
+        return 1
+    fi
+    rm -f "${backup}"
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}
+
+
+# ----------------------------------------------------------------
 # Nginx: no redirect is cached
 #
 # nginx.conf kept 301 and 302 redirects out of the FastCGI cache, but 303, 307, and 308 fell
