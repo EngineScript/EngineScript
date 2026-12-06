@@ -50,7 +50,9 @@ CF_ACCOUNT_EMAIL="user@example.com"
 # shellcheck disable=SC2034
 CF_GLOBAL_API_KEY="key"
 T0=1796000000
-export ES_ORIGIN_PULL_NOW="${T0}"
+export ES_ORIGIN_PULL_NOW="${T0}" ORIGIN_PULL_TOGGLE_SECONDS=0
+# The zone-level and account-wide AOP changes since the last call, on one line
+aop_history() { paste -sd',' "${CFD}/aop-history" 2> /dev/null; : > "${CFD}/aop-history"; }
 
 # nginx -t fails while ${WORK}/nginx-t-fails exists; reloads are counted
 nginx() {
@@ -88,7 +90,20 @@ cf_request() {
       echo "{\"result\":[${list}],\"success\":true}"
       ;;
     "GET /zones/zone1/origin_tls_client_auth/settings") echo "{\"result\":{\"enabled\":$(cat "${CFD}/enabled")},\"success\":true}" ;;
-    "PUT /zones/zone1/origin_tls_client_auth/settings") echo true > "${CFD}/enabled"; echo '{"result":{"enabled":true},"success":true}' ;;
+    "PUT /zones/zone1/origin_tls_client_auth/settings")
+      if [[ "${3:-}" == *false* ]]; then echo false > "${CFD}/enabled"; else echo true > "${CFD}/enabled"; fi
+      echo "zone-level $(cat "${CFD}/enabled")" >> "${CFD}/aop-history"
+      echo "{\"result\":{\"enabled\":$(cat "${CFD}/enabled")},\"success\":true}"
+      ;;
+    # The account-wide AOP setting; switching it on fails while ${CFD}/toggle-fails exists
+    "PATCH /zones/zone1/settings/tls_client_auth")
+      if [[ "${3:-}" == *'"on"'* && -f "${CFD}/toggle-fails" ]]; then
+        echo '{"result":null,"success":false,"errors":[{"message":"try again"}]}'
+      else
+        echo "account-wide $([[ "${3:-}" == *'"on"'* ]] && echo on || echo off)" >> "${CFD}/aop-history"
+        echo '{"result":{"id":"tls_client_auth"},"success":true}'
+      fi
+      ;;
     "GET /zones/zone1/origin_tls_client_auth/"*)
       id="${path##*/}"
       if [[ -f "${CFD}/certs/${id}.status" ]]; then echo "{\"result\":$(cf_cert_json "${id}"),\"success\":true}"; else echo '{"result":null,"success":false,"errors":[{"message":"not found"}]}'; fi
@@ -235,9 +250,12 @@ origin_pull_set example.com CERT_EXPIRES "$(date -u -d "@$((expires + 86400 * 18
 ES_ORIGIN_PULL_NOW=$((expires - 86400 * 29)) origin_pull_daily > "${WORK}/out" 2>&1
 check "the next day the old one is deleted" "$(origin_pull_get example.com OLD_CERT_ID):$([[ -f "${CFD}/certs/cert-1.status" ]] && echo still)" ":"
 rm -f "${CFD}"/certs/cert-2.*
+aop_history > /dev/null
 origin_pull_daily > "${WORK}/out" 2>&1
 check "its certificate deleted in the dashboard: both CAs again, switching back, a warning" \
   "$?:$(origin_pull_get example.com PHASE):$(all_trust):$(grep -c 'no longer in its Cloudflare zone' "${WORK}/out")" "1:disabling:${BOTH} ${BOTH} ${BOTH}:1"
+check "and Cloudflare is switched back to the shared certificate: zone-level off, the account-wide setting off and on" \
+  "$(aop_history)" "zone-level false,account-wide off,account-wide on"
 
 echo "The daily maintenance: finishing a switch back"
 since="$(origin_pull_get example.com SINCE)"
@@ -256,30 +274,66 @@ origin_pull_disable example.com > "${WORK}/out" 2>&1
 check "Cloudflare not deleting the certificate: an error, the phase and CA file as they were" \
   "$?:$(origin_pull_get example.com PHASE):$(trust "${VH}")" "1:transition:${BOTH}"
 rm -f "${CFD}/delete-fails"
+: > "${CFD}/calls"
+aop_history > /dev/null
 origin_pull_disable example.com > "${WORK}/out" 2>&1
 check "switching back: the certificate is deleted, both CAs trusted, disabling" \
   "$?:$([[ -f "${CFD}/certs/${id}.status" ]] && echo still):$(origin_pull_get example.com PHASE):$(all_trust)" "0::disabling:${BOTH} ${BOTH} ${BOTH}"
+check "in the order that worked on a real zone: delete, zone-level off, the account-wide setting off and on" \
+  "$(grep -E '^(DELETE|PUT|PATCH) ' "${CFD}/calls" | sed 's/zone1\/origin_tls_client_auth\/cert-[0-9]*/zone1\/origin_tls_client_auth\/ID/' | paste -sd',' -)" \
+  "DELETE /zones/zone1/origin_tls_client_auth/ID,PUT /zones/zone1/origin_tls_client_auth/settings,PATCH /zones/zone1/settings/tls_client_auth,PATCH /zones/zone1/settings/tls_client_auth"
+check "with these values" "$(aop_history)" "zone-level false,account-wide off,account-wide on"
 origin_pull_disable example.com > "${WORK}/out" 2>&1
 check "switching back again is refused" "$?:$(grep -c 'already switching back' "${WORK}/out")" "1:1"
 origin_pull_disable other.com > "${WORK}/out" 2>&1
 check "a site with the shared certificate: nothing to switch back" "$?:$(grep -c 'already uses Cloudflare' "${WORK}/out")" "1:1"
+
+echo "Switching back when Cloudflare does not take the account-wide setting back on"
+since="$(origin_pull_get example.com SINCE)"
+ES_ORIGIN_PULL_NOW=$((since + 86400)) origin_pull_daily > /dev/null 2>&1
+origin_pull_enable example.com > /dev/null 2>&1
+touch "${CFD}/toggle-fails"
+origin_pull_disable example.com > "${WORK}/out" 2>&1
+check "an error that says what to do, and the retry is noted" \
+  "$?:$(grep -c 'switched off and on again' "${WORK}/out"):$(origin_pull_get example.com RESTORE_PENDING)" "1:1:1"
+check "the status line says Cloudflare presents no certificate yet" "$(origin_pull_status example.com | cut -c1-70)" "switching back, but Cloudflare presents no client certificate yet: the"
+since="$(origin_pull_get example.com SINCE)"
+ES_ORIGIN_PULL_NOW=$((since + 86400 * 2)) origin_pull_daily > "${WORK}/out" 2>&1
+check "the daily job retries; still failing: both CAs stay trusted" "$?:$(origin_pull_get example.com RESTORE_PENDING):$(trust "${VH}")" "1:1:${BOTH}"
+rm -f "${CFD}/toggle-fails"
+aop_history > /dev/null
+ES_ORIGIN_PULL_NOW=$((since + 86400 * 3)) origin_pull_daily > "${WORK}/out" 2>&1
+check "the next retry switches Cloudflare back; the 24 hours start again" \
+  "$?:$(origin_pull_get example.com RESTORE_PENDING):$(aop_history):$(origin_pull_get example.com SINCE):$(trust "${VH}")" \
+  "0::zone-level false,account-wide off,account-wide on:$((since + 86400 * 3)):${BOTH}"
+ES_ORIGIN_PULL_NOW=$((since + 86400 * 4)) origin_pull_daily > "${WORK}/out" 2>&1
+check "and 24 hours later the switch back finishes" "$?:$(trust "${VH}"):$([[ -e "${OP}/example.com" ]] && echo left)" "0:${SHARED}:"
 
 echo "Create and Import Domain: a zone with an origin certificate from another server"
 rm -rf "${OP}/example.com"
 reset_vhosts
 echo active > "${CFD}/certs/old.status"; echo "CN=EngineScript Origin Pull CA example.com" > "${CFD}/certs/old.issuer"
 echo active > "${CFD}/certs/manual.status"; echo "CN=Someone else" > "${CFD}/certs/manual.issuer"
-origin_pull_reset_zone example.com zone1 > "${WORK}/out" 2>&1
+aop_history > /dev/null
+unset ORIGIN_PULL_ZONE_RESET
+origin_pull_reset_zone example.com zone1 > "${WORK}/out"
 check "the EngineScript certificate is deleted" "$([[ -f "${CFD}/certs/old.status" ]] && echo still):$(grep -c 'Removed an EngineScript origin certificate' "${WORK}/out")" ":1"
 check "any other is kept, with a warning" "$([[ -f "${CFD}/certs/manual.status" ]] && echo kept):$(grep -c 'another zone-level client certificate' "${WORK}/out")" "kept:1"
+check "Cloudflare is switched back to its shared certificate" "$(aop_history):$(grep -c 'switched back to its shared certificate' "${WORK}/out")" "zone-level false,account-wide off,account-wide on:1"
+check "and Create Domain is told to leave zone-level AOP off" "${ORIGIN_PULL_ZONE_RESET:-}" "1"
+unset ORIGIN_PULL_ZONE_RESET
+origin_pull_reset_zone example.com zone1 > "${WORK}/out"
+check "a zone with only another certificate: nothing switched, zone-level AOP left to Create Domain" "$(aop_history):${ORIGIN_PULL_ZONE_RESET:-}" ":"
 rm -f "${CFD}"/certs/manual.*
 
 echo "Remove Domain"
 origin_pull_enable example.com > /dev/null 2>&1
 id="$(origin_pull_get example.com CERT_ID)"
+aop_history > /dev/null
 origin_pull_forget example.com > "${WORK}/out" 2>&1
 check "the certificate is deleted from the zone and the keys are gone" \
   "$([[ -f "${CFD}/certs/${id}.status" ]] && echo still):$([[ -e "${OP}/example.com" ]] && echo left)" ":"
+check "and the zone is switched back to the shared certificate" "$(aop_history)" "zone-level false,account-wide off,account-wide on"
 origin_pull_forget other.com > "${WORK}/out" 2>&1
 check "a site without one: nothing to do" "$?:$(wc -c < "${WORK}/out" | tr -d ' ')" "0:0"
 
@@ -288,6 +342,7 @@ check "the daily maintenance runs the job" "$(grep -c 'functions/cron/origin-pul
 check "the job calls origin_pull_daily" "$(grep -c '^origin_pull_daily$' "${REPO_ROOT}/scripts/functions/cron/origin-pull-check.sh")" "1"
 check "Remove Domain calls origin_pull_forget" "$(grep -c 'origin_pull_forget "${DOMAIN}"' "${REPO_ROOT}/scripts/functions/shared/enginescript-shared-vhost.sh")" "1"
 check "Create and Import Domain call origin_pull_reset_zone" "$(grep -c 'origin_pull_reset_zone "${DOMAIN}" "${ZONE_ID}"' "${REPO_ROOT}/scripts/functions/shared/enginescript-shared-vhost.sh")" "1"
+check "Create Domain leaves zone-level AOP off after a removal" "$(grep -c 'ORIGIN_PULL_ZONE_RESET:-0}" == "1"' "${REPO_ROOT}/scripts/functions/shared/enginescript-shared-vhost.sh")" "1"
 check "a staging copy calls origin_pull_apply_to_vhost" "$(grep -c 'origin_pull_apply_to_vhost "${DOMAIN}" "${VHOST}"' "${REPO_ROOT}/scripts/functions/vhost/vhost-staging.sh")" "1"
 check "the menu offers it" "$(grep -c '"Cloudflare Origin Certificate (Own ML-DSA-44 or Shared)"' "${REPO_ROOT}/scripts/menu/domain-configuration-tools-menu.sh")" "2"
 
