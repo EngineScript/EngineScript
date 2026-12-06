@@ -114,6 +114,9 @@ remove_site() {
     bash /usr/local/bin/enginescript/scripts/functions/vhost/vhost-staging.sh delete "${DOMAIN}"
   fi
 
+  # The site's own Cloudflare origin certificate, if it has one: deleted from its zone, with its keys
+  origin_pull_forget "${DOMAIN}"
+
   # Remove domain from site list
   if es_site_exists "${DOMAIN}"
   then
@@ -465,6 +468,10 @@ configure_cloudflare_settings() {
 
       echo ""
       echo "Cloudflare settings for ${DOMAIN}:"
+
+      # An EngineScript origin certificate left in the zone by another server: this server's new
+      # vhosts trust Cloudflare's shared certificate, so the zone must present that one
+      origin_pull_reset_zone "${DOMAIN}" "${ZONE_ID}"
 
 
       ## SSL/TLS Settings

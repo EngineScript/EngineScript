@@ -226,6 +226,9 @@ create_staging_vhost() {
     log "Error: Could not write ${VHOST} from the vhost template." >&2
     return 1
   fi
+  # The staging host is in the live site's Cloudflare zone, so Cloudflare presents the same
+  # origin certificate for it: the same CA file as the live site's vhost
+  origin_pull_apply_to_vhost "${DOMAIN}" "${VHOST}"
   sync_nginx_http3_config
   if ! nginx -t > /dev/null 2>&1; then
     rm -f "${VHOST}"

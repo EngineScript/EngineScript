@@ -81,6 +81,7 @@ jobs:
           - notices
           - one-time-upgrades
           - origin-checks
+          - origin-pull
           - php-package-lists
           - php-upload-progress
           - php-version

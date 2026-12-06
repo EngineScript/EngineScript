@@ -1,0 +1,544 @@
+#!/usr/bin/env bash
+#----------------------------------------------------------------------------------
+# EngineScript - A High-Performance WordPress Server Built on Ubuntu and Cloudflare
+#----------------------------------------------------------------------------------
+# Website:      https://EngineScript.com
+# GitHub:       https://github.com/Enginescript/EngineScript
+# License:      GPL v3.0
+#----------------------------------------------------------------------------------
+
+# Cloudflare origin certificate (optional, per domain, from Domain Configuration Tools)
+#
+# Cloudflare proves it is Cloudflare to this server with a client certificate (Authenticated
+# Origin Pulls). By default that is a certificate Cloudflare shares across all its customers, so
+# any Cloudflare account can present it. With this switched on, the domain's zone presents its own
+# ML-DSA-44 (post-quantum) client certificate, signed by a CA that only this server has, and the
+# domain's vhosts trust only that CA.
+#
+# Phases, in /etc/enginescript/origin-pull/<domain>/state:
+#   transition  the client certificate is uploaded; the vhosts trust both the domain's CA and
+#               Cloudflare's shared CA while Cloudflare rolls it out to its machines
+#   enforced    24 hours later, the daily maintenance makes the vhosts trust only the domain's CA
+#               (after Cloudflare reports the certificate active and the site still answers)
+#   disabling   switched off: the certificate is deleted from the zone and the vhosts trust both
+#               again; 24 hours later they trust only Cloudflare's shared CA and the files go
+#
+# Files: the CA key and certificate in /etc/enginescript/origin-pull/<domain>/ (root only, in the
+# daily configuration backup); the client key is deleted once Cloudflare has it. Nginx reads only
+# the CA files in /etc/nginx/ssl/<domain>/: origin-pull-ca.pem (the domain's CA) and
+# origin-pull-transition.pem (the domain's CA and Cloudflare's shared CA).
+#
+# The vhosts of a zone are the domain's own, its admin subdomain's, and any *.<domain> vhost (a
+# staging copy): zone-level certificates apply to every hostname in the zone.
+#
+# ES_ORIGIN_PULL_DIR, ES_NGINX_DIR, and ES_ORIGIN_PULL_NOW (epoch seconds) override the folders and
+# the time for tests. ES_ORIGIN_PULL_OPENSSL names the OpenSSL to use, and ES_ORIGIN_PULL_KEY_ALG=EC
+# makes P-256 keys instead of ML-DSA-44, for tests on systems whose OpenSSL is older than 3.5.
+
+ORIGIN_PULL_WAIT_SECONDS=86400
+ORIGIN_PULL_RENEW_DAYS=60
+ORIGIN_PULL_CA_DAYS=10950
+ORIGIN_PULL_CLIENT_DAYS=1825
+ORIGIN_PULL_CA_NAME="EngineScript Origin Pull CA"
+
+origin_pull_dir() { printf '%s/%s\n' "${ES_ORIGIN_PULL_DIR:-/etc/enginescript/origin-pull}" "$1"; }
+origin_pull_ssl_dir() { printf '%s/ssl/%s\n' "${ES_NGINX_DIR:-/etc/nginx}" "$1"; }
+origin_pull_shared_ca() { printf '%s/ssl/cloudflare/origin-pull-ca.pem\n' "${ES_NGINX_DIR:-/etc/nginx}"; }
+origin_pull_now() { printf '%s\n' "${ES_ORIGIN_PULL_NOW:-$(date +%s)}"; }
+
+# One value from a domain's state file (nothing when unset)
+# Usage: origin_pull_get <domain> <key>
+function origin_pull_get() {
+    sed -n "s/^$2=//p" "$(origin_pull_dir "$1")/state" 2> /dev/null | tail -n 1
+}
+
+# Set (or, with no value, remove) one value in a domain's state file
+# Usage: origin_pull_set <domain> <key> [value]
+function origin_pull_set() {
+    local file
+    file="$(origin_pull_dir "$1")/state"
+    [[ -f "${file}" ]] || { ( umask 077; : > "${file}" ) || return 1; }
+    sed -i "/^$2=/d" "${file}"
+    if [[ -n "${3:-}" ]]; then
+        printf '%s=%s\n' "$2" "$3" >> "${file}"
+    fi
+}
+
+
+# ----------------------------------------------------------------
+# Keys and certificates
+
+# Make a private key: ML-DSA-44 in the seed-only form Cloudflare requires
+# Usage: origin_pull_genkey <openssl> <output file>
+function origin_pull_genkey() {
+    if [[ "${ES_ORIGIN_PULL_KEY_ALG:-mldsa44}" == "EC" ]]; then
+        "$1" genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$2"
+    else
+        "$1" genpkey -algorithm mldsa44 -provparam ml-dsa.output_formats=seed-only -out "$2"
+    fi
+}
+
+# Find an OpenSSL that makes the keys and set ORIGIN_PULL_OPENSSL: the one Nginx was built with,
+# then any other EngineScript build, then the system's (Ubuntu 24.04's OpenSSL 3.0 has no ML-DSA)
+function origin_pull_find_openssl() {
+    local candidate
+    for candidate in "${ES_ORIGIN_PULL_OPENSSL:-}" "/usr/src/openssl-${OPENSSL_VER:-none}/.openssl/bin/openssl" \
+        $(ls -1d /usr/src/openssl-*/.openssl/bin/openssl 2> /dev/null | sort -rV) /usr/bin/openssl; do
+        [[ -n "${candidate}" && -x "${candidate}" ]] || continue
+        if origin_pull_genkey "${candidate}" /dev/null > /dev/null 2>&1; then
+            ORIGIN_PULL_OPENSSL="${candidate}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# True when Nginx was built with OpenSSL 3.5 or later, which it needs to check an ML-DSA certificate
+function origin_pull_nginx_supported() {
+    local version
+    [[ "${ES_ORIGIN_PULL_KEY_ALG:-mldsa44}" == "EC" ]] && return 0
+    version="$(nginx -V 2>&1 | sed -n 's/.*built with OpenSSL \([0-9]*\.[0-9]*\).*/\1/p' | head -n 1)"
+    [[ -n "${version}" ]] && awk -v v="${version}" 'BEGIN { split(v, p, "."); exit !(p[1] > 3 || (p[1] == 3 && p[2] >= 5)) }'
+}
+
+# The minimal configuration "openssl req" needs: the OpenSSL EngineScript builds has no openssl.cnf
+function origin_pull_req_config() {
+    local file
+    file="$(origin_pull_dir "$1")/openssl.cnf"
+    [[ -f "${file}" ]] || printf '%s\n' '[req]' 'distinguished_name = dn' '[dn]' > "${file}"
+    printf '%s\n' "${file}"
+}
+
+# Make the domain's CA, unless it has one. The CA extensions are explicit: without openssl.cnf,
+# "openssl req -x509" adds none, and OpenSSL then rejects the CA.
+# Usage: origin_pull_make_ca <domain>
+function origin_pull_make_ca() {
+    local dir config
+    dir="$(origin_pull_dir "$1")"
+    [[ -s "${dir}/ca.key" && -s "${dir}/ca.crt" ]] && return 0
+    mkdir -p "${dir}" && chmod 700 "${dir}" || return 1
+    config="$(origin_pull_req_config "$1")"
+    (
+        umask 077
+        origin_pull_genkey "${ORIGIN_PULL_OPENSSL}" "${dir}/ca.key" \
+            && "${ORIGIN_PULL_OPENSSL}" req -config "${config}" -new -x509 -key "${dir}/ca.key" -out "${dir}/ca.crt" \
+                -days "${ORIGIN_PULL_CA_DAYS}" -subj "/CN=${ORIGIN_PULL_CA_NAME} $1" \
+                -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
+                -addext subjectKeyIdentifier=hash
+    ) >> "${dir}/openssl.log" 2>&1 || { rm -f "${dir}/ca.key" "${dir}/ca.crt"; return 1; }
+}
+
+# Make a client certificate for the zone, signed by the domain's CA: client.key and client.crt in
+# <folder>, checked against the CA for client authentication
+# Usage: origin_pull_make_client <domain> <folder>
+function origin_pull_make_client() {
+    local dir out="$2" config
+    dir="$(origin_pull_dir "$1")"
+    config="$(origin_pull_req_config "$1")"
+    (
+        umask 077
+        origin_pull_genkey "${ORIGIN_PULL_OPENSSL}" "${out}/client.key" \
+            && "${ORIGIN_PULL_OPENSSL}" req -config "${config}" -new -key "${out}/client.key" -out "${out}/client.csr" \
+                -subj "/CN=$1" -addext basicConstraints=CA:FALSE -addext keyUsage=digitalSignature \
+                -addext extendedKeyUsage=clientAuth -addext "subjectAltName=DNS:$1,DNS:*.$1" \
+            && "${ORIGIN_PULL_OPENSSL}" x509 -req -in "${out}/client.csr" -CA "${dir}/ca.crt" -CAkey "${dir}/ca.key" \
+                -CAserial "${dir}/ca.srl" -CAcreateserial -out "${out}/client.crt" -days "${ORIGIN_PULL_CLIENT_DAYS}" \
+                -copy_extensions copy \
+            && "${ORIGIN_PULL_OPENSSL}" verify -CAfile "${dir}/ca.crt" -purpose sslclient "${out}/client.crt"
+    ) >> "${dir}/openssl.log" 2>&1
+}
+
+# A certificate's expiry date (YYYY-MM-DD)
+function origin_pull_cert_expiry() {
+    date -u -d "$("${ORIGIN_PULL_OPENSSL:-openssl}" x509 -noout -enddate -in "$1" 2> /dev/null | cut -d= -f2)" +%F 2> /dev/null
+}
+
+
+# ----------------------------------------------------------------
+# Nginx
+
+# The vhost files of a domain's zone that check Cloudflare's client certificate
+# Usage: origin_pull_vhosts <domain>
+function origin_pull_vhosts() {
+    local nginx_dir="${ES_NGINX_DIR:-/etc/nginx}" file
+    for file in "${nginx_dir}/sites-enabled/$1.conf" "${nginx_dir}/admin/admin.$1.conf" \
+        "${nginx_dir}"/sites-enabled/*."$1".conf "${nginx_dir}"/admin/admin.*."$1".conf; do
+        if [[ -f "${file}" ]] && grep -q '^[[:space:]]*ssl_client_certificate[[:space:]]' "${file}"; then
+            printf '%s\n' "${file}"
+        fi
+    done
+}
+
+# The CA file a domain's vhosts name in its current phase
+# Usage: origin_pull_trust_file <domain>
+function origin_pull_trust_file() {
+    case "$(origin_pull_get "$1" PHASE)" in
+        transition | disabling) printf '%s/origin-pull-transition.pem\n' "$(origin_pull_ssl_dir "$1")" ;;
+        enforced) printf '%s/origin-pull-ca.pem\n' "$(origin_pull_ssl_dir "$1")" ;;
+        *) origin_pull_shared_ca ;;
+    esac
+}
+
+# Point every vhost of the zone at a CA file, test, and reload Nginx. When nginx -t fails, the
+# vhosts are put back and Nginx keeps running as it was.
+# Usage: origin_pull_set_trust <domain> <CA file>
+function origin_pull_set_trust() {
+    local domain="$1" ca="$2" backup file files=()
+    mapfile -t files < <(origin_pull_vhosts "${domain}")
+    if [[ "${#files[@]}" -eq 0 ]]; then
+        echo "Error: ${domain} has no vhost that checks Cloudflare's certificate." >&2
+        return 1
+    fi
+    backup="$(mktemp -d)" || return 1
+    for file in "${files[@]}"; do
+        cp -p "${file}" "${backup}/${file//\//_}"
+        sed -i "s|^\([[:space:]]*\)ssl_client_certificate[[:space:]].*;|\1ssl_client_certificate ${ca};|" "${file}"
+    done
+    if nginx -t > /dev/null 2>&1 && { ! systemctl is-active --quiet nginx || systemctl reload nginx; }; then
+        rm -rf "${backup}"
+        return 0
+    fi
+    for file in "${files[@]}"; do
+        cp -p "${backup}/${file//\//_}" "${file}"
+    done
+    rm -rf "${backup}"
+    if nginx -t > /dev/null 2>&1 && systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+    echo "Error: nginx -t failed with ${ca}; the vhosts of ${domain} are back as they were. Check with: nginx -t" >&2
+    return 1
+}
+
+# For a vhost written from the template (a staging copy): name the CA file its domain uses now.
+# Nothing to do when the domain uses Cloudflare's shared certificate. The caller reloads Nginx.
+# Usage: origin_pull_apply_to_vhost <domain> <vhost file>
+function origin_pull_apply_to_vhost() {
+    [[ -n "$(origin_pull_get "$1" PHASE)" ]] || return 0
+    sed -i "s|^\([[:space:]]*\)ssl_client_certificate[[:space:]].*;|\1ssl_client_certificate $(origin_pull_trust_file "$1");|" "$2"
+}
+
+# True when requests to the domain through Cloudflare are answered: the origin answers 400 when
+# it refuses the client certificate Cloudflare presents
+# Usage: origin_pull_live_check <domain>
+function origin_pull_live_check() {
+    local i code
+    for i in 1 2 3 4 5; do
+        code="$(curl -s -o /dev/null --max-time 20 -w '%{http_code}' "https://$1/?es-origin-pull-check=${i}${RANDOM}")"
+        if [[ "${code}" == 400 || "${code}" == 000 ]]; then
+            echo "  request ${i} through Cloudflare: HTTP ${code}" >&2
+            return 1
+        fi
+        sleep 2
+    done
+}
+
+
+# ----------------------------------------------------------------
+# Cloudflare
+
+# The IDs of the zone's zone-level client certificates, one per line. Returns 1 when Cloudflare
+# did not answer.
+# Usage: origin_pull_zone_certs <zone ID>
+function origin_pull_zone_certs() {
+    local answer
+    answer="$(cf_request GET "/zones/$1/origin_tls_client_auth")"
+    cf_succeeded "${answer}" || return 1
+    jq -r '.result[]?.id // empty' <<< "${answer}"
+}
+
+# Upload a client certificate and its key to the zone and print the certificate's ID. The key
+# goes in a file, not on curl's command line, which every user can read.
+# Usage: origin_pull_upload <zone ID> <certificate> <key>
+function origin_pull_upload() {
+    local body answer id
+    body="$(umask 077; mktemp)" || return 1
+    if ! jq -n --rawfile c "$2" --rawfile k "$3" '{certificate: $c, private_key: $k}' > "${body}"; then
+        rm -f "${body}"
+        return 1
+    fi
+    answer="$(cloudflare_curl -s --max-time 60 -X POST "${CF_API_BASE}/zones/$1/origin_tls_client_auth" \
+        -H "Content-Type: application/json" --data-binary "@${body}")"
+    rm -f "${body}"
+    id="$(jq -r 'select(.success == true) | .result.id // empty' <<< "${answer}" 2> /dev/null)"
+    if [[ -z "${id}" ]]; then
+        echo "Error: Cloudflare did not accept the certificate: $(cf_error_message "${answer}")" >&2
+        return 1
+    fi
+    printf '%s\n' "${id}"
+}
+
+# Delete a zone-level client certificate
+# Usage: origin_pull_delete_cert <zone ID> <certificate ID>
+function origin_pull_delete_cert() {
+    cf_succeeded "$(cf_request DELETE "/zones/$1/origin_tls_client_auth/$2")"
+}
+
+
+# ----------------------------------------------------------------
+# Switching on and off (Domain Configuration Tools)
+
+# Switch the domain to its own ML-DSA-44 client certificate (the transition phase)
+# Usage: origin_pull_enable <domain>
+function origin_pull_enable() {
+    local domain="$1" dir ssl_dir zone existing work id expires answer
+    dir="$(origin_pull_dir "${domain}")"
+    ssl_dir="$(origin_pull_ssl_dir "${domain}")"
+    if [[ -n "$(origin_pull_get "${domain}" PHASE)" ]]; then
+        echo "${domain} already uses its own origin certificate: $(origin_pull_status "${domain}")"
+        return 1
+    fi
+    cf_enabled || { echo "Error: the options file has no Cloudflare email and Global API key." >&2; return 1; }
+    origin_pull_nginx_supported || { echo "Error: Nginx must be built with OpenSSL 3.5 or later to check an ML-DSA certificate. Update Nginx first." >&2; return 1; }
+    origin_pull_find_openssl || { echo "Error: no OpenSSL on this server can make ML-DSA keys (it needs OpenSSL 3.5 or later)." >&2; return 1; }
+    [[ -f "$(origin_pull_shared_ca)" ]] || { echo "Error: $(origin_pull_shared_ca) is missing." >&2; return 1; }
+    [[ -d "${ssl_dir}" && -n "$(origin_pull_vhosts "${domain}")" ]] || { echo "Error: ${domain} has no vhost or SSL folder on this server." >&2; return 1; }
+    zone="$(cf_zone_id "${domain}")"
+    [[ -n "${zone}" ]] || { echo "Error: no active Cloudflare zone named ${domain} for these credentials." >&2; return 1; }
+    if ! existing="$(origin_pull_zone_certs "${zone}")"; then
+        echo "Error: Cloudflare did not answer; nothing was changed." >&2
+        return 1
+    fi
+    if [[ -n "${existing}" ]]; then
+        echo "Error: the ${domain} zone already has a zone-level client certificate. Remove it in Cloudflare (SSL/TLS >> Origin Server) first; nothing was changed." >&2
+        return 1
+    fi
+
+    echo "Making the CA and client certificate for ${domain} (ML-DSA-44)..."
+    origin_pull_make_ca "${domain}" || { echo "Error: making the CA failed (${dir}/openssl.log)." >&2; return 1; }
+    cp -f "${dir}/ca.crt" "${ssl_dir}/origin-pull-ca.pem"
+    cat "${dir}/ca.crt" "$(origin_pull_shared_ca)" > "${ssl_dir}/origin-pull-transition.pem"
+    chmod 644 "${ssl_dir}/origin-pull-ca.pem" "${ssl_dir}/origin-pull-transition.pem"
+
+    echo "Nginx: trusting both the domain's CA and Cloudflare's shared CA while Cloudflare switches..."
+    origin_pull_set_trust "${domain}" "${ssl_dir}/origin-pull-transition.pem" || return 1
+    work="$(mktemp -d "${dir}/new.XXXXXX")" || return 1
+    if ! origin_pull_make_client "${domain}" "${work}"; then
+        rm -rf "${work}"
+        origin_pull_set_trust "${domain}" "$(origin_pull_shared_ca)"
+        echo "Error: making the client certificate failed (${dir}/openssl.log); Nginx is back as it was." >&2
+        return 1
+    fi
+    expires="$(origin_pull_cert_expiry "${work}/client.crt")"
+    echo "Uploading the client certificate to the ${domain} zone..."
+    id="$(origin_pull_upload "${zone}" "${work}/client.crt" "${work}/client.key")"
+    rm -rf "${work}"
+    if [[ -z "${id}" ]]; then
+        origin_pull_set_trust "${domain}" "$(origin_pull_shared_ca)"
+        echo "Nginx is back as it was." >&2
+        return 1
+    fi
+    origin_pull_set "${domain}" PHASE transition
+    origin_pull_set "${domain}" SINCE "$(origin_pull_now)"
+    origin_pull_set "${domain}" ZONE_ID "${zone}"
+    origin_pull_set "${domain}" CERT_ID "${id}"
+    origin_pull_set "${domain}" CERT_EXPIRES "${expires}"
+    answer="$(cf_request GET "/zones/${zone}/origin_tls_client_auth/settings")"
+    if ! grep -Eq '"enabled"[[:space:]]*:[[:space:]]*true' <<< "${answer}"; then
+        cf_succeeded "$(cf_request PUT "/zones/${zone}/origin_tls_client_auth/settings" '{"enabled": true}')" \
+            || echo "Warning: zone-level Authenticated Origin Pulls could not be switched on; turn it on in Cloudflare (SSL/TLS >> Origin Server)." >&2
+    fi
+    echo ""
+    echo "Done: ${domain}'s zone now presents its own ML-DSA-44 certificate (expires ${expires})."
+    echo "Cloudflare rolls it out over a few minutes. Nginx accepts both certificates until the daily"
+    echo "maintenance, at least 24 hours from now, makes it accept only ${domain}'s own."
+}
+
+# Switch the domain back to Cloudflare's shared certificate (the disabling phase)
+# Usage: origin_pull_disable <domain>
+function origin_pull_disable() {
+    local domain="$1" phase zone id
+    phase="$(origin_pull_get "${domain}" PHASE)"
+    case "${phase}" in
+        "") echo "${domain} already uses Cloudflare's shared certificate."; return 1 ;;
+        disabling) echo "${domain} is already switching back: $(origin_pull_status "${domain}")"; return 1 ;;
+    esac
+    cf_enabled || { echo "Error: the options file has no Cloudflare email and Global API key." >&2; return 1; }
+    zone="$(origin_pull_get "${domain}" ZONE_ID)"
+    echo "Nginx: trusting both CAs while Cloudflare switches back..."
+    origin_pull_set_trust "${domain}" "$(origin_pull_ssl_dir "${domain}")/origin-pull-transition.pem" || return 1
+    for id in $(origin_pull_get "${domain}" CERT_ID) $(origin_pull_get "${domain}" OLD_CERT_ID); do
+        if ! origin_pull_delete_cert "${zone}" "${id}"; then
+            origin_pull_set_trust "${domain}" "$(origin_pull_trust_file "${domain}")"
+            echo "Error: Cloudflare did not delete the certificate (${id}); nothing else was changed. Try again later." >&2
+            return 1
+        fi
+    done
+    origin_pull_set "${domain}" CERT_ID
+    origin_pull_set "${domain}" OLD_CERT_ID
+    origin_pull_set "${domain}" PHASE disabling
+    origin_pull_set "${domain}" SINCE "$(origin_pull_now)"
+    echo "Done: ${domain}'s certificate is deleted from Cloudflare. Nginx accepts both certificates until the"
+    echo "daily maintenance, at least 24 hours from now, makes it accept only Cloudflare's shared one again."
+}
+
+# A domain's status in one line
+# Usage: origin_pull_status <domain>
+function origin_pull_status() {
+    local since until
+    since="$(origin_pull_get "$1" SINCE)"
+    until="$(date -d "@$(( ${since:-0} + ORIGIN_PULL_WAIT_SECONDS ))" '+%Y-%m-%d %H:%M' 2> /dev/null)"
+    case "$(origin_pull_get "$1" PHASE)" in
+        transition) echo "own ML-DSA-44 certificate, rolling out: both certificates accepted until the daily maintenance after ${until}" ;;
+        enforced) echo "own ML-DSA-44 certificate only (client certificate expires $(origin_pull_get "$1" CERT_EXPIRES))" ;;
+        disabling) echo "switching back: both certificates accepted until the daily maintenance after ${until}" ;;
+        *) echo "Cloudflare's shared certificate" ;;
+    esac
+}
+
+
+# ----------------------------------------------------------------
+# The daily maintenance (functions/cron/origin-pull-check.sh)
+
+# A domain in transition for 24 hours: once Cloudflare reports the certificate active, the vhosts
+# trust only the domain's CA, if the site still answers through Cloudflare
+function origin_pull_enforce() {
+    local domain="$1" zone id status
+    zone="$(origin_pull_get "${domain}" ZONE_ID)"
+    id="$(origin_pull_get "${domain}" CERT_ID)"
+    status="$(cf_field "$(cf_request GET "/zones/${zone}/origin_tls_client_auth/${id}")" status)"
+    if [[ "${status}" != "active" ]]; then
+        echo "${domain}: Cloudflare reports the certificate as '${status:-no answer}'; trying again tomorrow."
+        return 0
+    fi
+    origin_pull_set_trust "${domain}" "$(origin_pull_ssl_dir "${domain}")/origin-pull-ca.pem" || return 1
+    if ! origin_pull_live_check "${domain}"; then
+        origin_pull_set_trust "${domain}" "$(origin_pull_ssl_dir "${domain}")/origin-pull-transition.pem"
+        echo "Error: ${domain} did not answer through Cloudflare with only its own CA trusted; both are trusted again. Trying again tomorrow." >&2
+        return 1
+    fi
+    origin_pull_set "${domain}" PHASE enforced
+    origin_pull_set "${domain}" SINCE "$(origin_pull_now)"
+    echo "${domain}: Nginx now accepts only the domain's own certificate."
+}
+
+# An enforced domain: if its certificate is gone from the zone (deleted in the dashboard),
+# Cloudflare presents the shared one again, so the vhosts trust both and the domain switches
+# back. Otherwise the client certificate is renewed when it expires within 60 days.
+function origin_pull_check_enforced() {
+    local domain="$1" zone id certs expires left work new old
+    zone="$(origin_pull_get "${domain}" ZONE_ID)"
+    id="$(origin_pull_get "${domain}" CERT_ID)"
+    certs="$(origin_pull_zone_certs "${zone}")" || { echo "${domain}: no answer from Cloudflare; checking again tomorrow."; return 0; }
+    old="$(origin_pull_get "${domain}" OLD_CERT_ID)"
+    if [[ -n "${old}" ]] && origin_pull_delete_cert "${zone}" "${old}"; then
+        origin_pull_set "${domain}" OLD_CERT_ID
+    fi
+    if ! grep -qx "${id}" <<< "${certs}"; then
+        origin_pull_set_trust "${domain}" "$(origin_pull_ssl_dir "${domain}")/origin-pull-transition.pem" || return 1
+        origin_pull_set "${domain}" CERT_ID
+        origin_pull_set "${domain}" PHASE disabling
+        origin_pull_set "${domain}" SINCE "$(origin_pull_now)"
+        echo "Warning: ${domain}'s certificate is no longer in its Cloudflare zone, so Cloudflare presents its shared one: both are trusted again, and ${domain} switches back to the shared certificate. Switch it on again in Domain Configuration Tools." >&2
+        return 1
+    fi
+    expires="$(origin_pull_get "${domain}" CERT_EXPIRES)"
+    left=$(( ($(date -u -d "${expires:-1970-01-01}" +%s) - $(origin_pull_now)) / 86400 ))
+    [[ "${left}" -lt "${ORIGIN_PULL_RENEW_DAYS}" ]] || return 0
+    echo "${domain}: the client certificate expires in ${left} days; renewing it..."
+    origin_pull_find_openssl || { echo "Error: no OpenSSL here can make ML-DSA keys." >&2; return 1; }
+    work="$(mktemp -d "$(origin_pull_dir "${domain}")/new.XXXXXX")" || return 1
+    if ! origin_pull_make_client "${domain}" "${work}"; then
+        rm -rf "${work}"
+        echo "Error: making the new client certificate for ${domain} failed." >&2
+        return 1
+    fi
+    expires="$(origin_pull_cert_expiry "${work}/client.crt")"
+    new="$(origin_pull_upload "${zone}" "${work}/client.crt" "${work}/client.key")"
+    rm -rf "${work}"
+    [[ -n "${new}" ]] || return 1
+    # Both certificates are signed by the domain's CA, so Nginx accepts either while Cloudflare
+    # switches; the old one is deleted now, or tomorrow if Cloudflare does not answer
+    origin_pull_set "${domain}" CERT_ID "${new}"
+    origin_pull_set "${domain}" CERT_EXPIRES "${expires}"
+    if ! origin_pull_delete_cert "${zone}" "${id}"; then
+        origin_pull_set "${domain}" OLD_CERT_ID "${id}"
+    fi
+    echo "${domain}: new client certificate uploaded (expires ${expires})."
+}
+
+# A domain switching back for 24 hours: the vhosts trust only Cloudflare's shared CA, and the
+# domain's files are removed
+function origin_pull_finish_disable() {
+    local domain="$1" ssl_dir
+    ssl_dir="$(origin_pull_ssl_dir "${domain}")"
+    origin_pull_set_trust "${domain}" "$(origin_pull_shared_ca)" || return 1
+    rm -f "${ssl_dir}/origin-pull-ca.pem" "${ssl_dir}/origin-pull-transition.pem"
+    rm -rf "$(origin_pull_dir "${domain}")"
+    echo "${domain}: back to Cloudflare's shared certificate."
+}
+
+# Every domain with an origin certificate, in its phase. Returns 1 when one failed.
+function origin_pull_daily() {
+    local base="${ES_ORIGIN_PULL_DIR:-/etc/enginescript/origin-pull}" dir domain phase since now failures=0
+    [[ -d "${base}" ]] || return 0
+    now="$(origin_pull_now)"
+    for dir in "${base}"/*/; do
+        [[ -f "${dir}state" ]] || continue
+        domain="$(basename "${dir}")"
+        phase="$(origin_pull_get "${domain}" PHASE)"
+        since="$(origin_pull_get "${domain}" SINCE)"
+        if [[ "${phase}" != "disabling" ]] && ! cf_enabled; then
+            echo "${domain}: no Cloudflare credentials in the options file; skipped."
+            continue
+        fi
+        case "${phase}" in
+            transition)
+                if (( now - ${since:-now} >= ORIGIN_PULL_WAIT_SECONDS )); then
+                    origin_pull_enforce "${domain}" || failures=1
+                fi
+                ;;
+            enforced) origin_pull_check_enforced "${domain}" || failures=1 ;;
+            disabling)
+                if (( now - ${since:-now} >= ORIGIN_PULL_WAIT_SECONDS )); then
+                    origin_pull_finish_disable "${domain}" || failures=1
+                fi
+                ;;
+        esac
+    done
+    return "${failures}"
+}
+
+
+# ----------------------------------------------------------------
+# Create, Import, and Remove Domain
+
+# Create and Import Domain: a zone can still hold an EngineScript origin certificate from another
+# server (an imported site) or an earlier install. This server's new vhosts trust Cloudflare's
+# shared CA, so Cloudflare must present the shared certificate again: EngineScript's certificates
+# are deleted from the zone. Any other zone-level certificate is left alone, with a warning.
+# Usage: origin_pull_reset_zone <domain> <zone ID>
+function origin_pull_reset_zone() {
+    local domain="$1" zone="$2" answer count i id issuer
+    [[ -z "$(origin_pull_get "${domain}" PHASE)" ]] || return 0
+    answer="$(cf_request GET "/zones/${zone}/origin_tls_client_auth")"
+    cf_succeeded "${answer}" || return 0
+    count="$(jq -r '[.result[]?] | length' <<< "${answer}" 2> /dev/null)"
+    for ((i = 0; i < ${count:-0}; i++)); do
+        id="$(jq -r ".result[${i}].id" <<< "${answer}")"
+        issuer="$(jq -r ".result[${i}].issuer // empty" <<< "${answer}")"
+        if [[ "${issuer}" == *"${ORIGIN_PULL_CA_NAME}"* ]]; then
+            if origin_pull_delete_cert "${zone}" "${id}"; then
+                echo "  ✓ Removed an EngineScript origin certificate from another server (${issuer}); switch it on again in Domain Configuration Tools"
+            else
+                echo "  ✗ Could not remove the EngineScript origin certificate ${id}: until it is gone (SSL/TLS >> Origin Server), Cloudflare's requests may be refused"
+            fi
+        else
+            echo "  ! The zone has another zone-level client certificate (${issuer:-unknown issuer}); this server only accepts Cloudflare's shared one, so remove it in SSL/TLS >> Origin Server"
+        fi
+    done
+}
+
+# Remove Domain: delete the domain's certificate from its zone and its files
+# Usage: origin_pull_forget <domain>
+function origin_pull_forget() {
+    local domain="$1" zone id
+    [[ -n "$(origin_pull_get "${domain}" PHASE)" ]] || return 0
+    zone="$(origin_pull_get "${domain}" ZONE_ID)"
+    if cf_enabled; then
+        for id in $(origin_pull_get "${domain}" CERT_ID) $(origin_pull_get "${domain}" OLD_CERT_ID); do
+            origin_pull_delete_cert "${zone}" "${id}" \
+                || echo "Warning: the origin certificate ${id} could not be deleted from the ${domain} zone; remove it in SSL/TLS >> Origin Server." >&2
+        done
+    fi
+    rm -rf "$(origin_pull_dir "${domain}")"
+}
