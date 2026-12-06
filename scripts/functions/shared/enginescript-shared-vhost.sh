@@ -114,6 +114,9 @@ remove_site() {
     bash /usr/local/bin/enginescript/scripts/functions/vhost/vhost-staging.sh delete "${DOMAIN}"
   fi
 
+  # The site's own Cloudflare origin certificate, if it has one: deleted from its zone, with its keys
+  origin_pull_forget "${DOMAIN}"
+
   # Remove domain from site list
   if es_site_exists "${DOMAIN}"
   then
@@ -466,6 +469,10 @@ configure_cloudflare_settings() {
       echo ""
       echo "Cloudflare settings for ${DOMAIN}:"
 
+      # An EngineScript origin certificate left in the zone by another server: this server's new
+      # vhosts trust Cloudflare's shared certificate, so the zone must present that one
+      origin_pull_reset_zone "${DOMAIN}" "${ZONE_ID}"
+
 
       ## SSL/TLS Settings
 
@@ -494,8 +501,15 @@ configure_cloudflare_settings() {
       # Cloudflare turns it on by default.
       cf_apply "${ZONE_ID}" "Email Address Obfuscation: off" PATCH "/settings/email_obfuscation" '{"value":"off"}'
 
-      # Origin Server Section: Authenticated Origin Pulls (per zone)
-      cf_apply "${ZONE_ID}" "Authenticated Origin Pulls (zone): on" PUT "/origin_tls_client_auth/settings" '{"enabled": true}' && CF_AOP_ON=1
+      # Origin Server Section: Authenticated Origin Pulls (per zone). Not after an old origin
+      # certificate was removed above: with zone-level AOP on and no certificate of the zone's own
+      # left, Cloudflare presents no client certificate at all; the account-wide setting, switched
+      # off and on again by origin_pull_reset_zone, presents the shared one
+      if [[ "${ORIGIN_PULL_ZONE_RESET:-0}" == "1" ]]; then
+        echo "  ✓ Authenticated Origin Pulls (zone): left off; the account-wide setting presents Cloudflare's shared certificate"
+      else
+        cf_apply "${ZONE_ID}" "Authenticated Origin Pulls (zone): on" PUT "/origin_tls_client_auth/settings" '{"enabled": true}' && CF_AOP_ON=1
+      fi
         
       # Origin Server Section: Authenticated Origin Pulls
       cf_apply "${ZONE_ID}" "Authenticated Origin Pulls (setting): on" PATCH "/settings/tls_client_auth" '{"value":"on"}' && CF_AOP_ON=1

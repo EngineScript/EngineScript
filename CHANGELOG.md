@@ -6,6 +6,17 @@ Changes are organized by date, with the most recent changes listed first.
 
 ## 2026-12-05
 
+### ✨ NEW
+
+- **A site can have its own Cloudflare origin certificate (optional):** your server accepts only connections that present Cloudflare's client certificate, but by default every Cloudflare customer shares that certificate, so someone with their own Cloudflare account could point a domain at your server and get past your zone's security settings. Under **Domain Configuration Tools** in `es.menu`, **Cloudflare Origin Certificate** gives a site its own ML-DSA-44 (post-quantum) client certificate, signed by a certificate authority that only your server has, and uploads it to the site's Cloudflare zone.
+  - **Rollout:** the site accepts both certificates until the daily maintenance at least 24 hours later, while Cloudflare rolls the new one out. After that it accepts only its own; the site's staging copy follows the same rule.
+  - **Renewal:** the daily maintenance renews the client certificate before it expires.
+  - **If the certificate disappears:** if it is deleted from the zone in Cloudflare, the daily maintenance switches Cloudflare back to the shared certificate and the site accepts it again.
+  - **Switching back:** use the same menu. It also switches Authenticated Origin Pulls off and on in Cloudflare, since Cloudflare presents no certificate at all after a site's own is deleted; requests in those few seconds can be refused.
+  - **Where to see it:** `es.debug` shows each site's origin certificate.
+  - **Cost:** free on every Cloudflare plan. See "Cloudflare Origin Certificate (Optional)" in the README.
+- **Create Domain and Import Domain remove an EngineScript origin certificate left in the zone by another server,** then switch Cloudflare back to its shared certificate, which the new site accepts. For a few minutes, Cloudflare machines that still present the old certificate are refused. A moved site can then be switched to its own certificate again.
+
 ### 🔄 CHANGED
 
 - **New domains get Cloudflare's Automatic HTTPS Rewrites turned off:** with it on, Cloudflare unpacks every page to rewrite `http://` links and compresses it again itself, so your server's Brotli never reached visitors. WordPress already writes `https://` links for a site served over HTTPS. Domains you added before keep their setting; to turn it off, go to SSL/TLS >> Edge Certificates in Cloudflare.
