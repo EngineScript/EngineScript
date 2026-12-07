@@ -69,6 +69,18 @@ systemctl() {
 }
 # A request through Cloudflare: refused while ${WORK}/live-fails exists
 origin_pull_live_check() { [[ ! -f "${WORK}/live-fails" ]]; }
+# While switching back: the site is refused for as many checks as ${WORK}/answer-fails says
+origin_pull_answers() {
+  local n
+  n="$(cat "${WORK}/answer-fails" 2> /dev/null || echo 0)"
+  [[ "${n}" -gt 0 ]] || return 0
+  echo $((n - 1)) > "${WORK}/answer-fails"
+  return 1
+}
+check "switching back waits for Cloudflare's delete before each try" "${ORIGIN_PULL_RESTORE_WAITS}" "30 60 90 120"
+ORIGIN_PULL_RESTORE_WAITS="0 0 0 0"
+TOGGLED="zone-level false,account-wide off,account-wide on"
+TOGGLED_4="${TOGGLED},${TOGGLED},${TOGGLED},${TOGGLED}"
 
 # The fake Cloudflare API: zone1 is example.com; certificates are files in ${CFD}/certs
 # (<id>.status, <id>.issuer); ${CFD}/down makes it give no answer
@@ -288,14 +300,45 @@ check "switching back again is refused" "$?:$(grep -c 'already switching back' "
 origin_pull_disable other.com > "${WORK}/out" 2>&1
 check "a site with the shared certificate: nothing to switch back" "$?:$(grep -c 'already uses Cloudflare' "${WORK}/out")" "1:1"
 
+echo "Switching back when the first switch is too early (the delete has not taken effect)"
+since="$(origin_pull_get example.com SINCE)"
+ES_ORIGIN_PULL_NOW=$((since + 86400)) origin_pull_daily > /dev/null 2>&1
+origin_pull_enable example.com > /dev/null 2>&1
+echo 1 > "${WORK}/answer-fails"
+aop_history > /dev/null
+origin_pull_disable example.com > "${WORK}/out" 2>&1
+check "the site still refused after the first switch: switched again, then done" \
+  "$?:$(aop_history):$(origin_pull_get example.com PHASE):$(grep -c 'try 2 of 4' "${WORK}/out"):$(grep -c 'answers' "${WORK}/out")" \
+  "0:zone-level false,account-wide off,account-wide on,zone-level false,account-wide off,account-wide on:disabling:1:1"
+
+echo "Switching back when the site stays refused: its own certificate goes back up"
+since="$(origin_pull_get example.com SINCE)"
+ES_ORIGIN_PULL_NOW=$((since + 86400)) origin_pull_daily > /dev/null 2>&1
+origin_pull_enable example.com > /dev/null 2>&1
+uploads="$(cat "${CFD}/uploads")"
+echo 9 > "${WORK}/answer-fails"
+aop_history > /dev/null
+origin_pull_disable example.com > "${WORK}/out" 2>&1
+check "four tries, then an error that says the site uses its own certificate again" \
+  "$?:$(grep -c 'try . of 4' "${WORK}/out"):$(grep -c 'switching back did not take' "${WORK}/out")" "1:4:1"
+check "a new certificate is uploaded; in transition again, both CAs trusted, no retry pending" \
+  "$(origin_pull_get example.com PHASE):$(origin_pull_get example.com CERT_ID):$(origin_pull_get example.com RESTORE_PENDING):$(all_trust)" \
+  "transition:cert-$((uploads + 1))::${BOTH} ${BOTH} ${BOTH}"
+check "and AOP is switched on again, the account-wide setting and zone-level" \
+  "$(aop_history | awk -F, '{ print $(NF - 1) "," $NF }')" "account-wide on,zone-level true"
+rm -f "${WORK}/answer-fails"
+origin_pull_disable example.com > "${WORK}/out" 2>&1
+check "switching back later works" "$?:$(origin_pull_get example.com PHASE)" "0:disabling"
+
 echo "Switching back when Cloudflare does not take the account-wide setting back on"
 since="$(origin_pull_get example.com SINCE)"
 ES_ORIGIN_PULL_NOW=$((since + 86400)) origin_pull_daily > /dev/null 2>&1
 origin_pull_enable example.com > /dev/null 2>&1
-touch "${CFD}/toggle-fails"
+touch "${CFD}/toggle-fails" "${CFD}/reject"
 origin_pull_disable example.com > "${WORK}/out" 2>&1
-check "an error that says what to do, and the retry is noted" \
-  "$?:$(grep -c 'switched off and on again' "${WORK}/out"):$(origin_pull_get example.com RESTORE_PENDING)" "1:1:1"
+check "and the re-upload refused too: an error that says what to do, and the retry is noted" \
+  "$?:$(grep -c 'switched off and on again' "${WORK}/out"):$(origin_pull_get example.com RESTORE_PENDING):$(grep -c 'try . of 4' "${WORK}/out")" "1:1:1:4"
+rm -f "${CFD}/reject"
 check "the status line says Cloudflare presents no certificate yet" "$(origin_pull_status example.com | cut -c1-70)" "switching back, but Cloudflare presents no client certificate yet: the"
 since="$(origin_pull_get example.com SINCE)"
 ES_ORIGIN_PULL_NOW=$((since + 86400 * 2)) origin_pull_daily > "${WORK}/out" 2>&1
@@ -319,7 +362,7 @@ unset ORIGIN_PULL_ZONE_RESET
 origin_pull_reset_zone example.com zone1 > "${WORK}/out"
 check "the EngineScript certificate is deleted" "$([[ -f "${CFD}/certs/old.status" ]] && echo still):$(grep -c 'Removed an EngineScript origin certificate' "${WORK}/out")" ":1"
 check "any other is kept, with a warning" "$([[ -f "${CFD}/certs/manual.status" ]] && echo kept):$(grep -c 'another zone-level client certificate' "${WORK}/out")" "kept:1"
-check "Cloudflare is switched back to its shared certificate" "$(aop_history):$(grep -c 'switched back to its shared certificate' "${WORK}/out")" "zone-level false,account-wide off,account-wide on:1"
+check "Cloudflare is switched back to its shared certificate, once after each wait (no site to check yet)" "$(aop_history):$(grep -c 'switched back to its shared certificate' "${WORK}/out")" "${TOGGLED_4}:1"
 check "and Create Domain is told to leave zone-level AOP off" "${ORIGIN_PULL_ZONE_RESET:-}" "1"
 unset ORIGIN_PULL_ZONE_RESET
 origin_pull_reset_zone example.com zone1 > "${WORK}/out"
@@ -333,7 +376,7 @@ aop_history > /dev/null
 origin_pull_forget example.com > "${WORK}/out" 2>&1
 check "the certificate is deleted from the zone and the keys are gone" \
   "$([[ -f "${CFD}/certs/${id}.status" ]] && echo still):$([[ -e "${OP}/example.com" ]] && echo left)" ":"
-check "and the zone is switched back to the shared certificate" "$(aop_history)" "zone-level false,account-wide off,account-wide on"
+check "and the zone is switched back to the shared certificate, once after each wait" "$(aop_history)" "${TOGGLED_4}"
 origin_pull_forget other.com > "${WORK}/out" 2>&1
 check "a site without one: nothing to do" "$?:$(wc -c < "${WORK}/out" | tr -d ' ')" "0:0"
 

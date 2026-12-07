@@ -101,8 +101,9 @@ Your server only accepts connections that present Cloudflare's client certificat
   - The CA key stays on the server, readable by root only, in `/etc/enginescript/origin-pull/<domain>/`. The daily configuration backup includes it.
   - The client key is deleted once Cloudflare has it.
 - **Switching back:** from the same menu.
-  - EngineScript deletes the certificate from the zone, then switches Authenticated Origin Pulls off and on in Cloudflare. Without that, Cloudflare would present no certificate at all.
-  - Requests in the few seconds between the two switches can be refused.
+  - EngineScript deletes the certificate from the zone. Once Cloudflare has finished deleting it, EngineScript switches Authenticated Origin Pulls off and on, so Cloudflare presents its shared certificate again. Without that, Cloudflare would present no certificate at all.
+  - Until Cloudflare has switched back, usually one to two minutes, the site refuses Cloudflare's requests (HTTP 400). EngineScript checks the site through Cloudflare and switches again if it is still refused.
+  - If Cloudflare still has not switched back after about ten minutes, EngineScript uploads the site's own certificate again, so the site answers. You can try switching back later.
   - The site accepts both certificates until the next daily maintenance at least 24 hours later, then only the shared one.
 - **Requirements:** free on every Cloudflare plan. Nginx must be built with OpenSSL 3.5 or later, as current EngineScript builds are.
 

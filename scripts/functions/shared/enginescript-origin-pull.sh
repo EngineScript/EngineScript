@@ -20,9 +20,10 @@
 #               Cloudflare's shared CA while Cloudflare rolls it out to its machines
 #   enforced    24 hours later, the daily maintenance makes the vhosts trust only the domain's CA
 #               (after Cloudflare reports the certificate active and the site still answers)
-#   disabling   switched off: the certificate is deleted from the zone, Cloudflare is switched back
-#               to its shared certificate (origin_pull_restore_shared), and the vhosts trust both
-#               again; 24 hours later they trust only Cloudflare's shared CA and the files go
+#   disabling   switched off: the vhosts trust both CAs again, the certificate is deleted from the
+#               zone, and Cloudflare is switched back to its shared certificate once the delete has
+#               taken effect (origin_pull_restore_shared); 24 hours later the vhosts trust only
+#               Cloudflare's shared CA and the files go
 #
 # Files: the CA key and certificate in /etc/enginescript/origin-pull/<domain>/ (root only, in the
 # daily configuration backup); the client key is deleted once Cloudflare has it. Nginx reads only
@@ -41,6 +42,8 @@ ORIGIN_PULL_RENEW_DAYS=60
 ORIGIN_PULL_CA_DAYS=10950
 ORIGIN_PULL_CLIENT_DAYS=1825
 ORIGIN_PULL_CA_NAME="EngineScript Origin Pull CA"
+# Seconds to wait before each try at switching Cloudflare back to its shared certificate
+ORIGIN_PULL_RESTORE_WAITS="${ORIGIN_PULL_RESTORE_WAITS:-30 60 90 120}"
 
 origin_pull_dir() { printf '%s/%s\n' "${ES_ORIGIN_PULL_DIR:-/etc/enginescript/origin-pull}" "$1"; }
 origin_pull_ssl_dir() { printf '%s/ssl/%s\n' "${ES_NGINX_DIR:-/etc/nginx}" "$1"; }
@@ -233,6 +236,20 @@ function origin_pull_live_check() {
     done
 }
 
+# True when 3 requests in a row through Cloudflare are answered, within a minute: used while
+# Cloudflare switches back to its shared certificate, when some requests can still be refused
+# Usage: origin_pull_answers <domain>
+function origin_pull_answers() {
+    local i code streak=0
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        code="$(curl -s -o /dev/null --max-time 20 -w '%{http_code}' "https://$1/?es-origin-pull-check=${i}${RANDOM}")"
+        if [[ "${code}" == 400 || "${code}" == 000 ]]; then streak=0; else streak=$((streak + 1)); fi
+        [[ "${streak}" -ge 3 ]] && return 0
+        sleep 5
+    done
+    return 1
+}
+
 
 # ----------------------------------------------------------------
 # Cloudflare
@@ -268,21 +285,35 @@ function origin_pull_upload() {
     printf '%s\n' "${id}"
 }
 
+# Make a client certificate signed by the domain's CA and upload it to the zone. Prints
+# "<certificate ID> <expiry date>". The client key is not kept.
+# Usage: origin_pull_new_client <domain> <zone ID>
+function origin_pull_new_client() {
+    local domain="$1" zone="$2" work expires id
+    origin_pull_find_openssl || { echo "Error: no OpenSSL on this server can make ML-DSA keys (it needs OpenSSL 3.5 or later)." >&2; return 1; }
+    work="$(mktemp -d "$(origin_pull_dir "${domain}")/new.XXXXXX")" || return 1
+    if ! origin_pull_make_client "${domain}" "${work}"; then
+        rm -rf "${work}"
+        echo "Error: making the client certificate for ${domain} failed ($(origin_pull_dir "${domain}")/openssl.log)." >&2
+        return 1
+    fi
+    expires="$(origin_pull_cert_expiry "${work}/client.crt")"
+    id="$(origin_pull_upload "${zone}" "${work}/client.crt" "${work}/client.key")"
+    rm -rf "${work}"
+    [[ -n "${id}" ]] || return 1
+    printf '%s %s\n' "${id}" "${expires}"
+}
+
 # Delete a zone-level client certificate
 # Usage: origin_pull_delete_cert <zone ID> <certificate ID>
 function origin_pull_delete_cert() {
     cf_succeeded "$(cf_request DELETE "/zones/$1/origin_tls_client_auth/$2")"
 }
 
-# Make Cloudflare present its shared certificate again, after the zone's own was deleted. Found on
-# a real zone: once its own certificate is deleted, Cloudflare presents no client certificate at
-# all, with zone-level AOP on or off, until the account-wide AOP setting (tls_client_auth) is
-# switched off and on again. Then it presents the shared certificate within about 20 seconds;
-# some of its machines keep presenting the deleted one for a few minutes, and requests in the
-# seconds between the two switches get no certificate. Retries the switch back on, since the zone
-# would otherwise stay without any client certificate.
-# Usage: origin_pull_restore_shared <zone ID>
-function origin_pull_restore_shared() {
+# Zone-level AOP off, and the account-wide AOP setting (tls_client_auth) off and on again.
+# Retries the switch back on, since the zone would otherwise stay without any client certificate.
+# Usage: origin_pull_toggle_aop <zone ID>
+function origin_pull_toggle_aop() {
     local zone="$1" try
     cf_succeeded "$(cf_request PUT "/zones/${zone}/origin_tls_client_auth/settings" '{"enabled": false}')" || return 1
     cf_succeeded "$(cf_request PATCH "/zones/${zone}/settings/tls_client_auth" '{"value":"off"}')" || return 1
@@ -294,11 +325,44 @@ function origin_pull_restore_shared() {
     return 1
 }
 
+# Make Cloudflare present its shared certificate again, after the zone's own was deleted. Found on
+# a real zone: once its own certificate is deleted, Cloudflare presents no client certificate at
+# all, with zone-level AOP on or off, until the account-wide AOP setting is switched off and on
+# again (origin_pull_toggle_aop), and only once Cloudflare has finished deleting the certificate.
+# Switched a second after the delete, nothing changed; switched minutes later, the shared
+# certificate was back within seconds, though some machines kept presenting the deleted one for a
+# few minutes. So each try waits first (ORIGIN_PULL_RESTORE_WAITS). With a domain given, the
+# switch is repeated until requests to it through Cloudflare are answered. Without one (a site not
+# reachable yet, or removed), it is made after every wait, so the last one comes late enough;
+# switching again once Cloudflare presents the shared certificate does no harm.
+# Usage: origin_pull_restore_shared <zone ID> [domain]
+function origin_pull_restore_shared() {
+    local zone="$1" domain="${2:-}" wait try=0 tries switched=0
+    tries="$(wc -w <<< "${ORIGIN_PULL_RESTORE_WAITS}" | tr -d ' ')"
+    for wait in ${ORIGIN_PULL_RESTORE_WAITS}; do
+        try=$((try + 1))
+        echo "  Waiting ${wait} seconds for Cloudflare to finish deleting the certificate, then switching Authenticated Origin Pulls off and on (try ${try} of ${tries})..."
+        sleep "${wait}"
+        if ! origin_pull_toggle_aop "${zone}"; then
+            switched=0
+            continue
+        fi
+        switched=1
+        [[ -z "${domain}" ]] && continue
+        if origin_pull_answers "${domain}"; then
+            echo "  Cloudflare presents its shared certificate again: ${domain} answers."
+            return 0
+        fi
+        echo "  ${domain} still refuses Cloudflare's requests (no client certificate)."
+    done
+    [[ -z "${domain}" && "${switched}" -eq 1 ]]
+}
+
 # A domain whose certificate is gone from its zone: switch Cloudflare back to the shared
 # certificate, or note that it still has to be done (the daily maintenance retries)
 # Usage: origin_pull_after_delete <domain> <zone ID>
 function origin_pull_after_delete() {
-    if origin_pull_restore_shared "$2"; then
+    if origin_pull_restore_shared "$2" "$1"; then
         origin_pull_set "$1" RESTORE_PENDING
         return 0
     fi
@@ -314,7 +378,7 @@ function origin_pull_after_delete() {
 # Switch the domain to its own ML-DSA-44 client certificate (the transition phase)
 # Usage: origin_pull_enable <domain>
 function origin_pull_enable() {
-    local domain="$1" dir ssl_dir zone existing work id expires answer
+    local domain="$1" dir ssl_dir zone existing new id expires answer
     dir="$(origin_pull_dir "${domain}")"
     ssl_dir="$(origin_pull_ssl_dir "${domain}")"
     if [[ -n "$(origin_pull_get "${domain}" PHASE)" ]]; then
@@ -345,22 +409,15 @@ function origin_pull_enable() {
 
     echo "Nginx: trusting both the domain's CA and Cloudflare's shared CA while Cloudflare switches..."
     origin_pull_set_trust "${domain}" "${ssl_dir}/origin-pull-transition.pem" || return 1
-    work="$(mktemp -d "${dir}/new.XXXXXX")" || return 1
-    if ! origin_pull_make_client "${domain}" "${work}"; then
-        rm -rf "${work}"
-        origin_pull_set_trust "${domain}" "$(origin_pull_shared_ca)"
-        echo "Error: making the client certificate failed (${dir}/openssl.log); Nginx is back as it was." >&2
-        return 1
-    fi
-    expires="$(origin_pull_cert_expiry "${work}/client.crt")"
     echo "Uploading the client certificate to the ${domain} zone..."
-    id="$(origin_pull_upload "${zone}" "${work}/client.crt" "${work}/client.key")"
-    rm -rf "${work}"
-    if [[ -z "${id}" ]]; then
+    new="$(origin_pull_new_client "${domain}" "${zone}")"
+    if [[ -z "${new}" ]]; then
         origin_pull_set_trust "${domain}" "$(origin_pull_shared_ca)"
         echo "Nginx is back as it was." >&2
         return 1
     fi
+    id="${new% *}"
+    expires="${new#* }"
     origin_pull_set "${domain}" PHASE transition
     origin_pull_set "${domain}" SINCE "$(origin_pull_now)"
     origin_pull_set "${domain}" ZONE_ID "${zone}"
@@ -401,10 +458,41 @@ function origin_pull_disable() {
     origin_pull_set "${domain}" OLD_CERT_ID
     origin_pull_set "${domain}" PHASE disabling
     origin_pull_set "${domain}" SINCE "$(origin_pull_now)"
-    echo "Switching Cloudflare back to its shared certificate (Authenticated Origin Pulls off and on)..."
-    origin_pull_after_delete "${domain}" "${zone}" || return 1
-    echo "Done: ${domain}'s certificate is deleted from Cloudflare. Nginx accepts both certificates until the"
-    echo "daily maintenance, at least 24 hours from now, makes it accept only Cloudflare's shared one again."
+    echo "Switching Cloudflare back to its shared certificate. Until it has, usually within one to two"
+    echo "minutes, Cloudflare presents no client certificate and ${domain} refuses its requests (HTTP 400)."
+    if origin_pull_restore_shared "${zone}" "${domain}"; then
+        echo "Done: ${domain}'s certificate is deleted from Cloudflare. Nginx accepts both certificates until the"
+        echo "daily maintenance, at least 24 hours from now, makes it accept only Cloudflare's shared one again."
+        return 0
+    fi
+    echo "Cloudflare did not switch back to its shared certificate: uploading ${domain}'s own certificate again..."
+    if origin_pull_reupload "${domain}" "${zone}"; then
+        echo "Error: switching back did not take. ${domain} uses its own certificate again; Cloudflare rolls it out over a few minutes. Try switching back later." >&2
+        return 1
+    fi
+    origin_pull_set "${domain}" RESTORE_PENDING 1
+    echo "Error: Cloudflare presents no client certificate to ${domain} until Authenticated Origin Pulls is switched off and on again (SSL/TLS >> Origin Server in Cloudflare); the daily maintenance tries again." >&2
+    return 1
+}
+
+# The way back when Cloudflare does not switch to its shared certificate: a new client certificate
+# signed by the domain's CA, uploaded with zone-level AOP on, and the domain in transition again.
+# The vhosts trust both CAs, so the site answers once Cloudflare rolls it out.
+# Usage: origin_pull_reupload <domain> <zone ID>
+function origin_pull_reupload() {
+    local domain="$1" zone="$2" new
+    new="$(origin_pull_new_client "${domain}" "${zone}")"
+    [[ -n "${new}" ]] || return 1
+    origin_pull_set "${domain}" PHASE transition
+    origin_pull_set "${domain}" SINCE "$(origin_pull_now)"
+    origin_pull_set "${domain}" CERT_ID "${new% *}"
+    origin_pull_set "${domain}" CERT_EXPIRES "${new#* }"
+    origin_pull_set "${domain}" RESTORE_PENDING
+    if ! cf_succeeded "$(cf_request PATCH "/zones/${zone}/settings/tls_client_auth" '{"value":"on"}')" \
+        || ! cf_succeeded "$(cf_request PUT "/zones/${zone}/origin_tls_client_auth/settings" '{"enabled": true}')"; then
+        echo "Warning: Authenticated Origin Pulls could not be switched on; turn it on in Cloudflare (SSL/TLS >> Origin Server)." >&2
+    fi
+    return 0
 }
 
 # A domain's status in one line
@@ -457,7 +545,7 @@ function origin_pull_enforce() {
 # Cloudflare presents the shared one again, so the vhosts trust both and the domain switches
 # back. Otherwise the client certificate is renewed when it expires within 60 days.
 function origin_pull_check_enforced() {
-    local domain="$1" zone id certs expires left work new old
+    local domain="$1" zone id certs expires left new old
     zone="$(origin_pull_get "${domain}" ZONE_ID)"
     id="$(origin_pull_get "${domain}" CERT_ID)"
     certs="$(origin_pull_zone_certs "${zone}")" || { echo "${domain}: no answer from Cloudflare; checking again tomorrow."; return 0; }
@@ -478,20 +566,12 @@ function origin_pull_check_enforced() {
     left=$(( ($(date -u -d "${expires:-1970-01-01}" +%s) - $(origin_pull_now)) / 86400 ))
     [[ "${left}" -lt "${ORIGIN_PULL_RENEW_DAYS}" ]] || return 0
     echo "${domain}: the client certificate expires in ${left} days; renewing it..."
-    origin_pull_find_openssl || { echo "Error: no OpenSSL here can make ML-DSA keys." >&2; return 1; }
-    work="$(mktemp -d "$(origin_pull_dir "${domain}")/new.XXXXXX")" || return 1
-    if ! origin_pull_make_client "${domain}" "${work}"; then
-        rm -rf "${work}"
-        echo "Error: making the new client certificate for ${domain} failed." >&2
-        return 1
-    fi
-    expires="$(origin_pull_cert_expiry "${work}/client.crt")"
-    new="$(origin_pull_upload "${zone}" "${work}/client.crt" "${work}/client.key")"
-    rm -rf "${work}"
+    new="$(origin_pull_new_client "${domain}" "${zone}")"
     [[ -n "${new}" ]] || return 1
+    expires="${new#* }"
     # Both certificates are signed by the domain's CA, so Nginx accepts either while Cloudflare
     # switches; the old one is deleted now, or tomorrow if Cloudflare does not answer
-    origin_pull_set "${domain}" CERT_ID "${new}"
+    origin_pull_set "${domain}" CERT_ID "${new% *}"
     origin_pull_set "${domain}" CERT_EXPIRES "${expires}"
     if ! origin_pull_delete_cert "${zone}" "${id}"; then
         origin_pull_set "${domain}" OLD_CERT_ID "${id}"
