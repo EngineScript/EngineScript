@@ -28,6 +28,9 @@ ${RUN} update/wordfence-cli-update.sh
 # Certificates: renew early any certificate that still chains to a CA with a P-256 key
 ${RUN} functions/cron/certificate-chain-check.sh
 
+# Cloudflare origin certificates: enforce after 24 hours, renew, or finish switching back
+${RUN} functions/cron/origin-pull-check.sh
+
 # Permissions and Security
 ${RUN} functions/cron/permissions.sh
 ${RUN} functions/cron/uploads-php-scan.sh

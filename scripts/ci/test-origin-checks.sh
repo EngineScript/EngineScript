@@ -150,7 +150,7 @@ openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -subj "/CN=exampl
 openssl x509 -req -in "${WORK}/site.csr" -CA "${WORK}/ca384.pem" -CAkey "${WORK}/ca384.key" -CAcreateserial -days 30 -out "${N}/ssl/example.com/cert.pem" > /dev/null 2>&1
 cp "${WORK}/ca384.pem" "${N}/ssl/example.com/ca.pem"
 printf '# The server sites\nSITES=(\n"example.com"\n)\n' > "${WORK}/sites.sh"
-export ES_NGINX_DIR="${N}" ES_SITES_LIST="${WORK}/sites.sh" ES_TODAY=2026-12-04
+export ES_NGINX_DIR="${N}" ES_SITES_LIST="${WORK}/sites.sh" ES_TODAY=2026-12-04 ES_ORIGIN_PULL_DIR="${WORK}/origin-pull"
 UFW_STATUS='Status: active
 
 To                         Action      From
@@ -167,7 +167,7 @@ row() { origin_checks | awk -F'\t' -v k="$1" '$1 == k { print $2 }'; }
 
 SHARED="client certificate required; Cloudflare's shared origin pull CA (any Cloudflare zone pointed at this server passes)"
 check "the rows, in order" "$(origin_checks | cut -f1 | paste -sd'|' -)" \
-  "Cloudflare ranges trusted for visitor addresses|Firewall|HTTP/3 (QUIC) listener|example.com|admin.example.com|example.com certificate"
+  "Cloudflare ranges trusted for visitor addresses|Firewall|HTTP/3 (QUIC) listener|example.com|admin.example.com|example.com certificate|example.com Cloudflare origin certificate"
 check "the Cloudflare ranges, with the day they were refreshed" "$(row "Cloudflare ranges trusted for visitor addresses")" "22 ranges, refreshed 2026-12-01"
 check "a list not refreshed for over 45 days says so" \
   "$(ES_TODAY=2027-01-20 row "Cloudflare ranges trusted for visitor addresses")" \
@@ -189,6 +189,7 @@ check "HTTP/3 off" "$(row "HTTP/3 (QUIC) listener")" "off"
 check "the site requires Cloudflare's certificate, from the shared CA" "$(row example.com)" "${SHARED}"
 check "and so does its admin subdomain" "$(row admin.example.com)" "${SHARED}"
 check "the site certificate's key and its CA's key" "$(row "example.com certificate")" "key P-384, issuing CA key P-384"
+check "the site uses Cloudflare's shared origin certificate" "$(row "example.com Cloudflare origin certificate")" "Cloudflare's shared certificate"
 
 sed -i -E 's/^  #(listen .*443 default_server quic )/  \1/' "${N}/admin/admin.localhost.conf"
 check "HTTP/3 on" "$(row "HTTP/3 (QUIC) listener")" \

@@ -86,6 +86,27 @@ Before your site is ready to use, add it to Cloudflare. The scripts that add or 
 
 For reference, see the settings EngineScript automatically applies in the [Cloudflare Settings Guide](https://github.com/EngineScript/EngineScript/wiki/Cloudflare-Settings).
 
+### Cloudflare Origin Certificate (Optional)
+
+Your server only accepts connections that present Cloudflare's client certificate (Authenticated Origin Pulls). By default that certificate is shared by every Cloudflare customer, so any Cloudflare account could reach your server. You can give a site its own certificate instead: in `es.menu`, choose **Domain Configuration Tools**, then **Cloudflare Origin Certificate**, and pick the site.
+
+- **What it does:**
+  - EngineScript makes a certificate authority for the site and a client certificate signed by it, both ML-DSA-44 (post-quantum).
+  - It uploads the client certificate to the site's Cloudflare zone.
+  - The site then accepts only Cloudflare connections that present that certificate.
+  - Other sites keep the shared certificate until you switch them too.
+- **When it takes effect:** Cloudflare rolls the certificate out over a few minutes. Until the daily maintenance at least 24 hours later, the site accepts both certificates. After that it accepts only its own.
+- **Renewal:** the client certificate is valid for five years. The daily maintenance renews it 60 days before it expires.
+- **Where the keys are:**
+  - The CA key stays on the server, readable by root only, in `/etc/enginescript/origin-pull/<domain>/`. The daily configuration backup includes it.
+  - The client key is deleted once Cloudflare has it.
+- **Switching back:** from the same menu.
+  - EngineScript deletes the certificate from the zone. Once Cloudflare has finished deleting it, EngineScript switches Authenticated Origin Pulls off and on, so Cloudflare presents its shared certificate again. Without that, Cloudflare would present no certificate at all.
+  - Until Cloudflare has switched back, usually one to two minutes, the site refuses Cloudflare's requests (HTTP 400). EngineScript checks the site through Cloudflare and switches again if it is still refused.
+  - If Cloudflare still has not switched back after about ten minutes, EngineScript uploads the site's own certificate again, so the site answers. You can try switching back later.
+  - The site accepts both certificates until the next daily maintenance at least 24 hours later, then only the shared one.
+- **Requirements:** free on every Cloudflare plan. Nginx must be built with OpenSSL 3.5 or later, as current EngineScript builds are.
+
 ### Manual Cloudflare Settings
 
 Although we do our best to automate this process, there are a few settings that we do not currently change through the Cloudflare API. We recommend enabling the following settings manually in Cloudflare:

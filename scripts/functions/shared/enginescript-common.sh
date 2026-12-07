@@ -17,6 +17,8 @@
 # upgrades (enginescript-upgrades.sh) are loaded only by normal-auto-upgrade.sh.
 # shellcheck source=scripts/functions/shared/enginescript-cloudflare.sh
 source "$(dirname "${BASH_SOURCE[0]}")/enginescript-cloudflare.sh" || return 1
+# shellcheck source=scripts/functions/shared/enginescript-origin-pull.sh
+source "$(dirname "${BASH_SOURCE[0]}")/enginescript-origin-pull.sh" || return 1
 # shellcheck source=scripts/functions/shared/enginescript-prompts.sh
 source "$(dirname "${BASH_SOURCE[0]}")/enginescript-prompts.sh" || return 1
 # shellcheck source=scripts/functions/shared/enginescript-permissions.sh
@@ -1401,6 +1403,7 @@ function origin_checks() {
         done
         result="$(site_certificate_keys "${nginx_dir}/ssl/${site}")" || result="unknown (no certificate in ${nginx_dir}/ssl/${site})"
         printf '%s\t%s\n' "${site} certificate" "${result}"
+        printf '%s\t%s\n' "${site} Cloudflare origin certificate" "$(origin_pull_status "${site}")"
     done
 }
 
