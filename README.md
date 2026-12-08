@@ -23,11 +23,7 @@ EngineScript Release Stage: **Beta**
 
 ### Post-Quantum Ready
 
-Every site's HTTPS connections use hybrid post-quantum key exchange by default. Nginx is built with a current OpenSSL and prefers X25519MLKEM768, which combines ML-KEM (NIST's post-quantum standard, FIPS 203) with the classical X25519. A connection stays private as long as either one holds, so traffic recorded today cannot be decrypted later by a quantum computer or by a break in elliptic-curve cryptography.
-
-Visitors reach your sites through Cloudflare, which uses post-quantum key exchange with current browsers. EngineScript covers the other connection, from Cloudflare to your server. A connection that cannot use the hybrid exchange gets P-384, or X25519 only when it supports nothing better. Since 2026-12-08 your server no longer accepts P-256, and every site certificate gets a P-384 key at its next renewal. Cloudflare offers a server only the key exchange it found there before, so a domain moved from a server that accepted only P-256 can get Cloudflare's 525 error until Cloudflare checks your server again. `es.debug` shows what your server negotiates and counts which key exchange Cloudflare used for recent requests to the admin site.
-
-On 2026-12-02 the [NSA advised](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/) an immediate move to post-quantum cryptography, and Amazon, Anthropic, Apple, Cloudflare, Google, Microsoft, OpenAI, and Oracle backed the guidance. Its advisory flags elliptic curves other than P-384 and P-521, and Chrome will stop trusting certificate authorities with P-256 keys on 2027-03-15. Certificates and signatures are still classical: post-quantum certificates are not yet issued for public websites. The connection from Cloudflare can already use a post-quantum client certificate; see [Cloudflare Origin Certificate (Optional)](#cloudflare-origin-certificate-optional).
+Every site's HTTPS connections use hybrid post-quantum key exchange (X25519MLKEM768, which pairs NIST's ML-KEM with X25519) by default. A connection that cannot use it gets P-384, or X25519 when it supports nothing better; P-256 is no longer accepted. `es.debug` shows the key exchange in use.
 
 ## Minimum Requirements
 
