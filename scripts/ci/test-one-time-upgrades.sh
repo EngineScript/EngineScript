@@ -311,8 +311,10 @@ PQ_ROOT="${WORK}/pq"
 # migrate_nginx_key_exchange_p384: the current ones with the earlier list and comment. This
 # upgrade's result is checked against them, and the next upgrade starts from them.
 PQ_TEMPLATES="${WORK}/pq-templates"
+# p384_old_files <dir>: writes the two files of 2026-12-02 into <dir>
 p384_old_files() {
-  mkdir -p "$1/ssl" "$1/admin"
+  local dir="$1"
+  mkdir -p "${dir}/ssl" "${dir}/admin"
   awk '
     /^# X25519MLKEM768 is a hybrid post-quantum key exchange/ {
       print "# X25519MLKEM768 is a hybrid post-quantum key exchange (OpenSSL 3.5 or newer). The \"/\" makes it"
@@ -324,8 +326,8 @@ p384_old_files() {
     }
     skip && /^#/ { next }
     { skip = 0; sub(/X25519MLKEM768\/P-384\/X25519;/, "X25519MLKEM768/X25519:P-256:P-384;"); print }
-  ' "${REPO_ROOT}/config/etc/nginx/ssl/sslshared.conf" > "$1/ssl/sslshared.conf"
-  sed 's#X25519MLKEM768/P-384/X25519;#X25519MLKEM768/X25519:P-256:P-384;#' "${REPO_ROOT}/config/etc/nginx/admin/admin.localhost.conf" > "$1/admin/admin.localhost.conf"
+  ' "${REPO_ROOT}/config/etc/nginx/ssl/sslshared.conf" > "${dir}/ssl/sslshared.conf"
+  sed 's#X25519MLKEM768/P-384/X25519;#X25519MLKEM768/X25519:P-256:P-384;#' "${REPO_ROOT}/config/etc/nginx/admin/admin.localhost.conf" > "${dir}/admin/admin.localhost.conf"
 }
 p384_old_files "${PQ_TEMPLATES}"
 cp "${REPO_ROOT}/config/etc/nginx/nginx.conf" "${PQ_TEMPLATES}/nginx.conf"
