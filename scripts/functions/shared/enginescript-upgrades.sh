@@ -821,6 +821,18 @@ function remove_high_security_ssl_option() {
 
 
 # ----------------------------------------------------------------
+# Shell prompt: systemd's terminal context codes off
+#
+# Ubuntu 26.04's systemd marks every shell prompt with terminal codes (OSC 3008) that many SSH
+# clients print as text. New installs turn them off in setup.sh; this does the same once on
+# servers installed before (disable_systemd_osc_context, which changes nothing on Ubuntu 24.04).
+# It runs once only, so a server owner who turns the codes back on keeps them.
+function migrate_systemd_osc_context_off() {
+    disable_systemd_osc_context
+}
+
+
+# ----------------------------------------------------------------
 # Nginx: no redirect is cached
 #
 # nginx.conf kept 301 and 302 redirects out of the FastCGI cache, but 303, 307, and 308 fell

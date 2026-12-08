@@ -208,6 +208,10 @@ With EngineScript's repositories, apt never moves a server to another PHP versio
 |**`es.update`**|Updates EngineScript|
 |**`es.variables`**|Opens the variable file in Nano. This file resets when EngineScript is updated|
 
+### Shell Prompt
+
+On Ubuntu 26.04, systemd adds terminal codes (OSC 3008) to every shell prompt and command, for terminals that show which host, user, or command each line belongs to. Many SSH clients don't recognize these codes and print them as text before every prompt, so EngineScript turns them off. Nothing on the server uses them. To turn them back on, run `rm /etc/tmpfiles.d/20-systemd-osc-context.conf && systemd-tmpfiles --create`, then log in again.
+
 ### Admin Control Panel Features
 
 EngineScript includes a web-based admin control panel at `https://admin.yourdomain.com`, behind a password. The control panel provides:

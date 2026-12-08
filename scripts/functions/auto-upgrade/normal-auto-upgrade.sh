@@ -71,6 +71,7 @@ ONE_TIME_UPGRADES=(
   "migrate_acme_sh_release|acme.sh: the pinned release from its signed git tag, without its daily self-upgrade (security)"
   "migrate_acme_p384_keys|Site certificates: a new ECDSA P-384 key at each renewal, from the next renewal"
   "remove_high_security_ssl_option|Install options: HIGH_SECURITY_SSL removed (every site gets a P-384 key)"
+  "migrate_systemd_osc_context_off|Shell prompt: systemd's terminal codes turned off (many SSH clients printed them before every prompt)"
 )
 
 RECORD_ALL=0

@@ -8,6 +8,8 @@ Changes are organized by date, with the most recent changes listed first.
 
 ### 🔄 CHANGED
 
+- **No more terminal codes before every shell prompt on Ubuntu 26.04:** Ubuntu 26.04's systemd marks each prompt and command with terminal codes (OSC 3008) that many SSH clients print as text, a line of IDs such as `08;start=...;type=shell;machineid=...` in front of every prompt. EngineScript now turns them off when it installs, and once on servers installed before (from your next login). Nothing on the server uses the codes, and Ubuntu 24.04 servers never had them. See "Shell Prompt" in the README to turn them back on; EngineScript won't turn them off again.
+
 - **The EngineScript update lists the one-time upgrades it applied:** when an update brings your server up to EngineScript's current setup (a new Nginx security rule, say, or a package that is no longer needed), the end of its output now lists each of those changes in plain words, below "EngineScript has been updated". One that did not finish is listed there too, with a warning, instead of partway through the update. Before, each upgrade printed one line as it ran, which the rest of the update pushed off the screen. When the daily maintenance's update applies them, you also get a Pushbullet note listing them, if you have set a Pushbullet token. An update that applies none prints nothing extra.
 
 ### 🐛 FIXES
