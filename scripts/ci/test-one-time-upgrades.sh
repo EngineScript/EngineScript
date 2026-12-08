@@ -769,6 +769,41 @@ rm -f "${OPT_FILE}"
 run_options_upgrade
 check "a server without the options file is fine" "${RUN}" "0"
 
+echo "migrate_systemd_osc_context_off"
+OSC_ETC="${WORK}/osc-etc"
+OSC_LINK="${OSC_ETC}/profile.d/80-systemd-osc-context.sh"
+OSC_OVERRIDE="${OSC_ETC}/tmpfiles.d/20-systemd-osc-context.conf"
+run_osc_upgrade() {
+  RUN=0
+  ES_ETC_DIR="${OSC_ETC}" migrate_systemd_osc_context_off > "${WORK}/osc.out" 2>&1 || RUN=$?
+}
+# Ubuntu 26.04: systemd-tmpfiles links its script into /etc/profile.d
+mkdir -p "${OSC_ETC}/profile.d"
+ln -s /usr/share/systemd/profile.d/80-systemd-osc-context.sh "${OSC_LINK}"
+run_osc_upgrade
+check "systemd's link goes, and a /dev/null override keeps systemd-tmpfiles from linking it again" \
+  "${RUN}:$([[ -e "${OSC_LINK}" || -h "${OSC_LINK}" ]] && echo left):$(readlink "${OSC_OVERRIDE}")" "0::/dev/null"
+check "it says so" "$(grep -c "systemd's terminal context codes turned off" "${WORK}/osc.out")" "1"
+run_osc_upgrade
+check "running it again changes nothing and says nothing" "${RUN}:$(readlink "${OSC_OVERRIDE}"):$(wc -c < "${WORK}/osc.out" | tr -d ' ')" "0:/dev/null:0"
+# The owner turned the codes back on: the override gone, the link back
+rm -f "${OSC_OVERRIDE}"
+echo "# the owner's own tmpfiles line" > "${OSC_OVERRIDE}"
+ln -s /usr/share/systemd/profile.d/80-systemd-osc-context.sh "${OSC_LINK}"
+run_osc_upgrade
+check "an override file of the owner's own is kept" "${RUN}:$(cat "${OSC_OVERRIDE}")" "0:# the owner's own tmpfiles line"
+rm -rf "${OSC_ETC}"
+mkdir -p "${OSC_ETC}/profile.d"
+echo "# a script of the owner's own" > "${OSC_LINK}"
+run_osc_upgrade
+check "a file of the same name that is not systemd's link is kept, and nothing is added" \
+  "${RUN}:$(cat "${OSC_LINK}"):$([[ -e "${OSC_OVERRIDE}" || -h "${OSC_OVERRIDE}" ]] && echo added)" "0:# a script of the owner's own:"
+rm -rf "${OSC_ETC}"
+mkdir -p "${OSC_ETC}"
+run_osc_upgrade
+check "Ubuntu 24.04 (no link): nothing changes" "${RUN}:$(find "${OSC_ETC}" -mindepth 1 | wc -l | tr -d ' ')" "0:0"
+check "new installs turn the codes off in setup.sh" "$(grep -c '^disable_systemd_osc_context ' "${REPO_ROOT}/setup.sh")" "1"
+
 echo "migrate_nginx_redirects_uncached"
 REDIRECT_DIR="${WORK}/redirects"
 REDIRECT_CONF="${REDIRECT_DIR}/nginx.conf"
