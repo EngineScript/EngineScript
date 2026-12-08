@@ -717,6 +717,19 @@ function origin_pull_until() {
     date -d "@$(( ${since:-0} + ORIGIN_PULL_WAIT_SECONDS ))" '+%Y-%m-%d %H:%M' 2> /dev/null
 }
 
+# Which daily maintenance acts next: "the daily maintenance after <time>", or once the 24 hours
+# are over, "the next daily maintenance (the 24 hours ended <time>)"
+# Usage: origin_pull_when <domain>
+function origin_pull_when() {
+    local since
+    since="$(origin_pull_get "$1" SINCE)"
+    if [[ "$(origin_pull_now)" -lt "$(( ${since:-0} + ORIGIN_PULL_WAIT_SECONDS ))" ]]; then
+        echo "the daily maintenance after $(origin_pull_until "$1")"
+    else
+        echo "the next daily maintenance (the 24 hours ended $(origin_pull_until "$1"))"
+    fi
+}
+
 # A domain's status in one line (es.debug)
 # Usage: origin_pull_status <domain>
 function origin_pull_status() {
@@ -744,7 +757,7 @@ function origin_pull_report() {
     case "${phase}" in
         transition)
             now="the site's own ML-DSA-44 certificate, rolling out (switched on $(date -d "@${since:-0}" '+%Y-%m-%d %H:%M' 2> /dev/null))"
-            next="the daily maintenance after $(origin_pull_until "${domain}") makes Nginx accept only the site's own certificate"
+            next="$(origin_pull_when "${domain}") makes Nginx accept only the site's own certificate"
             ;;
         enforced)
             now="the site's own ML-DSA-44 certificate, enforced (client certificate expires $(origin_pull_get "${domain}" CERT_EXPIRES))"
@@ -755,7 +768,7 @@ function origin_pull_report() {
             if [[ -n "$(origin_pull_get "${domain}" RESTORE_PENDING)" ]]; then
                 next="Cloudflare presented no client certificate at the last try; the daily maintenance switches Authenticated Origin Pulls off and on again"
             else
-                next="the daily maintenance after $(origin_pull_until "${domain}") makes Nginx accept only Cloudflare's shared certificate"
+                next="$(origin_pull_when "${domain}") makes Nginx accept only Cloudflare's shared certificate"
             fi
             ;;
         *) now="Cloudflare's shared certificate (the same one for every Cloudflare customer)" ;;
