@@ -22,8 +22,9 @@
 #               (after Cloudflare reports the certificate active and the site still answers)
 #   disabling   switched off: the vhosts trust both CAs again, the certificate is deleted from the
 #               zone, and Cloudflare is switched back to its shared certificate once the delete has
-#               taken effect (origin_pull_restore_shared); 24 hours later the vhosts trust only
-#               Cloudflare's shared CA and the files go
+#               taken effect (origin_pull_restore_shared); a background watch checks the site for
+#               30 minutes (origin_pull_watch); 24 hours later, if the site still answers through
+#               Cloudflare, the vhosts trust only Cloudflare's shared CA and the files go
 #
 # Files: the CA key and certificate in /etc/enginescript/origin-pull/<domain>/ (root only, in the
 # daily configuration backup); the client key is deleted once Cloudflare has it. Nginx reads only
@@ -42,10 +43,18 @@ ORIGIN_PULL_RENEW_DAYS=60
 ORIGIN_PULL_CA_DAYS=10950
 ORIGIN_PULL_CLIENT_DAYS=1825
 ORIGIN_PULL_CA_NAME="EngineScript Origin Pull CA"
-# Seconds to wait before each try at switching Cloudflare back to its shared certificate
+# Seconds to wait before each try at switching Cloudflare back to its shared certificate: after
+# a delete, and when the menu retries later (no wait first, the delete is long done)
 ORIGIN_PULL_RESTORE_WAITS="${ORIGIN_PULL_RESTORE_WAITS:-30 60 90 120}"
+ORIGIN_PULL_RETRY_WAITS="${ORIGIN_PULL_RETRY_WAITS:-0 60 90 120}"
+# The background watch after a switch back: a check through Cloudflare every minute for 30
+# minutes, and at most 5 switches of Authenticated Origin Pulls when the site is refused
+ORIGIN_PULL_WATCH_CHECKS="${ORIGIN_PULL_WATCH_CHECKS:-30}"
+ORIGIN_PULL_WATCH_SECONDS="${ORIGIN_PULL_WATCH_SECONDS:-60}"
+ORIGIN_PULL_WATCH_TOGGLES=5
 
 origin_pull_dir() { printf '%s/%s\n' "${ES_ORIGIN_PULL_DIR:-/etc/enginescript/origin-pull}" "$1"; }
+origin_pull_log() { printf '%s/origin-pull-%s.log\n' "${ES_ORIGIN_PULL_LOG_DIR:-/var/log/EngineScript}" "$1"; }
 origin_pull_ssl_dir() { printf '%s/ssl/%s\n' "${ES_NGINX_DIR:-/etc/nginx}" "$1"; }
 origin_pull_shared_ca() { printf '%s/ssl/cloudflare/origin-pull-ca.pem\n' "${ES_NGINX_DIR:-/etc/nginx}"; }
 origin_pull_now() { printf '%s\n' "${ES_ORIGIN_PULL_NOW:-$(date +%s)}"; }
@@ -227,7 +236,7 @@ function origin_pull_apply_to_vhost() {
 function origin_pull_live_check() {
     local i code
     for i in 1 2 3 4 5; do
-        code="$(curl -s -o /dev/null --max-time 20 -w '%{http_code}' "https://$1/?es-origin-pull-check=${i}${RANDOM}")"
+        code="$(origin_pull_site_code "$1")"
         if [[ "${code}" == 400 || "${code}" == 000 ]]; then
             echo "  request ${i} through Cloudflare: HTTP ${code}" >&2
             return 1
@@ -236,18 +245,49 @@ function origin_pull_live_check() {
     done
 }
 
+# One request to the domain through Cloudflare; prints the HTTP status (000: no answer)
+# Usage: origin_pull_site_code <domain>
+function origin_pull_site_code() {
+    curl -s -o /dev/null --max-time 20 -w '%{http_code}' "https://$1/?es-origin-pull-check=${RANDOM}${RANDOM}"
+}
+
 # True when 3 requests in a row through Cloudflare are answered, within a minute: used while
 # Cloudflare switches back to its shared certificate, when some requests can still be refused
 # Usage: origin_pull_answers <domain>
 function origin_pull_answers() {
     local i code streak=0
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-        code="$(curl -s -o /dev/null --max-time 20 -w '%{http_code}' "https://$1/?es-origin-pull-check=${i}${RANDOM}")"
+        code="$(origin_pull_site_code "$1")"
         if [[ "${code}" == 400 || "${code}" == 000 ]]; then streak=0; else streak=$((streak + 1)); fi
         [[ "${streak}" -ge 3 ]] && return 0
         sleep 5
     done
     return 1
+}
+
+# The menu's check: 3 requests through Cloudflare, described in one line. Returns 0 when the site
+# answers, 1 when Cloudflare's requests are refused (HTTP 400: no client certificate the site
+# accepts), 2 when no request completed from this server.
+# Usage: origin_pull_site_check <domain>
+function origin_pull_site_check() {
+    local i code refused=0 none=0 answered=""
+    for i in 1 2 3; do
+        code="$(origin_pull_site_code "$1")"
+        case "${code}" in
+            400) refused=$((refused + 1)) ;;
+            000) none=$((none + 1)) ;;
+            *) answered="${code}" ;;
+        esac
+    done
+    if [[ "${refused}" -gt 0 ]]; then
+        echo "REFUSED: ${refused} of 3 requests through Cloudflare got HTTP 400 (Cloudflare presents no client certificate the site accepts)"
+        return 1
+    fi
+    if [[ -z "${answered}" ]]; then
+        echo "no answer: none of 3 requests through Cloudflare completed from this server"
+        return 2
+    fi
+    echo "the site answers through Cloudflare (HTTP ${answered})"
 }
 
 
@@ -310,12 +350,12 @@ function origin_pull_delete_cert() {
     cf_succeeded "$(cf_request DELETE "/zones/$1/origin_tls_client_auth/$2")"
 }
 
-# Zone-level AOP off, and the account-wide AOP setting (tls_client_auth) off and on again.
-# Retries the switch back on, since the zone would otherwise stay without any client certificate.
+# Zone-level AOP on, and the account-wide AOP setting (tls_client_auth) off and on again. Retries
+# the switch back on, since the zone would otherwise stay without any client certificate.
 # Usage: origin_pull_toggle_aop <zone ID>
 function origin_pull_toggle_aop() {
     local zone="$1" try
-    cf_succeeded "$(cf_request PUT "/zones/${zone}/origin_tls_client_auth/settings" '{"enabled": false}')" || return 1
+    cf_succeeded "$(cf_request PUT "/zones/${zone}/origin_tls_client_auth/settings" '{"enabled": true}')" || return 1
     cf_succeeded "$(cf_request PATCH "/zones/${zone}/settings/tls_client_auth" '{"value":"off"}')" || return 1
     for try in 1 2 3; do
         sleep "${ORIGIN_PULL_TOGGLE_SECONDS:-5}"
@@ -327,33 +367,38 @@ function origin_pull_toggle_aop() {
 
 # Make Cloudflare present its shared certificate again, after the zone's own was deleted. Found on
 # a real zone: once its own certificate is deleted, Cloudflare presents no client certificate at
-# all, with zone-level AOP on or off, until the account-wide AOP setting is switched off and on
-# again (origin_pull_toggle_aop), and only once Cloudflare has finished deleting the certificate.
-# Switched a second after the delete, nothing changed; switched minutes later, the shared
-# certificate was back within seconds, though some machines kept presenting the deleted one for a
-# few minutes. So each try waits first (ORIGIN_PULL_RESTORE_WAITS). With a domain given, the
-# switch is repeated until requests to it through Cloudflare are answered. Without one (a site not
-# reachable yet, or removed), it is made after every wait, so the last one comes late enough;
-# switching again once Cloudflare presents the shared certificate does no harm.
-# Usage: origin_pull_restore_shared <zone ID> [domain]
+# all until the account-wide AOP setting is switched off and on again, and only once Cloudflare
+# has finished deleting the certificate: switched a second after the delete, nothing changed.
+# Zone-level AOP must stay on: switched with it off, the shared certificate came back for 13
+# minutes and was then gone again; with it on, it stayed (8 hours and counting). So each try waits
+# first (ORIGIN_PULL_RESTORE_WAITS, or the waits given) and then calls origin_pull_toggle_aop. With
+# a domain given, the switch is repeated until requests to it through Cloudflare are answered.
+# Without one (a site not reachable yet, or removed), it is made after every wait, so the last one
+# comes late enough; switching again once Cloudflare presents the shared certificate does no harm.
+# Usage: origin_pull_restore_shared <zone ID> [domain] [waits]
 function origin_pull_restore_shared() {
-    local zone="$1" domain="${2:-}" wait try=0 tries switched=0
-    tries="$(wc -w <<< "${ORIGIN_PULL_RESTORE_WAITS}" | tr -d ' ')"
-    for wait in ${ORIGIN_PULL_RESTORE_WAITS}; do
+    local zone="$1" domain="${2:-}" waits="${3:-${ORIGIN_PULL_RESTORE_WAITS}}" wait try=0 tries switched=0
+    tries="$(wc -w <<< "${waits}" | tr -d ' ')"
+    for wait in ${waits}; do
         try=$((try + 1))
-        echo "  Waiting ${wait} seconds for Cloudflare to finish deleting the certificate, then switching Authenticated Origin Pulls off and on (try ${try} of ${tries})..."
-        sleep "${wait}"
+        if [[ "${wait}" -gt 0 ]]; then
+            echo "  Waiting ${wait} seconds for Cloudflare to finish deleting the certificate..."
+            sleep "${wait}"
+        fi
+        echo "  Switching Authenticated Origin Pulls off and on in Cloudflare (try ${try} of ${tries})..."
         if ! origin_pull_toggle_aop "${zone}"; then
+            echo "  Cloudflare did not take the switch."
             switched=0
             continue
         fi
         switched=1
         [[ -z "${domain}" ]] && continue
+        echo "  Checking ${domain} through Cloudflare (up to a minute)..."
         if origin_pull_answers "${domain}"; then
-            echo "  Cloudflare presents its shared certificate again: ${domain} answers."
+            echo "  The site answers through Cloudflare."
             return 0
         fi
-        echo "  ${domain} still refuses Cloudflare's requests (no client certificate)."
+        echo "  The site still refuses Cloudflare's requests (HTTP 400: no client certificate)."
     done
     [[ -z "${domain}" && "${switched}" -eq 1 ]]
 }
@@ -364,6 +409,7 @@ function origin_pull_restore_shared() {
 function origin_pull_after_delete() {
     if origin_pull_restore_shared "$2" "$1"; then
         origin_pull_set "$1" RESTORE_PENDING
+        origin_pull_start_watch "$1"
         return 0
     fi
     origin_pull_set "$1" RESTORE_PENDING 1
@@ -373,18 +419,163 @@ function origin_pull_after_delete() {
 
 
 # ----------------------------------------------------------------
+# The background watch after a switch back
+
+# Watch a domain that is switching back: a request through Cloudflare every minute for 30
+# minutes (ORIGIN_PULL_WATCH_CHECKS, ORIGIN_PULL_WATCH_SECONDS). Two refused requests in a row
+# (HTTP 400) mean Cloudflare presents no client certificate again, so Authenticated Origin Pulls
+# is switched off and on, at most 5 times. Each check goes in the domain's log
+# (/var/log/EngineScript/origin-pull-<domain>.log), and the outcome in WATCH_RESULT. The watch
+# stops early when the domain leaves the disabling phase.
+# Usage: origin_pull_watch <domain>
+function origin_pull_watch() {
+    local domain="$1" zone log i code streak=0 refusals=0 toggles=0 result
+    zone="$(origin_pull_get "${domain}" ZONE_ID)"
+    log="$(origin_pull_log "${domain}")"
+    mkdir -p "$(dirname "${log}")" || return 1
+    origin_pull_watch_log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "${log}"; }
+    origin_pull_watch_log "Watch started: ${ORIGIN_PULL_WATCH_CHECKS} checks through Cloudflare, ${ORIGIN_PULL_WATCH_SECONDS} seconds apart."
+    for ((i = 1; i <= ORIGIN_PULL_WATCH_CHECKS; i++)); do
+        sleep "${ORIGIN_PULL_WATCH_SECONDS}"
+        if [[ "$(origin_pull_get "${domain}" PHASE)" != "disabling" ]]; then
+            origin_pull_watch_log "Stopped: ${domain} is no longer switching back."
+            return 0
+        fi
+        code="$(origin_pull_site_code "${domain}")"
+        origin_pull_watch_log "Check ${i}: HTTP ${code}"
+        if [[ "${code}" == 400 ]]; then
+            streak=$((streak + 1))
+            refusals=$((refusals + 1))
+        else
+            streak=0
+        fi
+        [[ "${streak}" -ge 2 ]] || continue
+        streak=0
+        if [[ "${toggles}" -ge "${ORIGIN_PULL_WATCH_TOGGLES}" ]]; then
+            origin_pull_watch_log "Still refused after ${toggles} switches; the daily maintenance tries again."
+            break
+        fi
+        toggles=$((toggles + 1))
+        origin_pull_watch_log "Refused twice in a row: switching Authenticated Origin Pulls off and on (${toggles} of ${ORIGIN_PULL_WATCH_TOGGLES})."
+        origin_pull_toggle_aop "${zone}" >> "${log}" 2>&1 || origin_pull_watch_log "Cloudflare did not take the switch."
+    done
+    if [[ "${code:-}" == 400 ]]; then
+        origin_pull_set "${domain}" RESTORE_PENDING 1
+        result="the site was still refused at the end (${refusals} refused checks, ${toggles} switches); the daily maintenance tries again"
+    elif [[ "${refusals}" -gt 0 ]]; then
+        origin_pull_set "${domain}" RESTORE_PENDING
+        result="${refusals} refused checks; answered again after ${toggles} switch(es) of Authenticated Origin Pulls"
+    else
+        result="no refused checks"
+    fi
+    origin_pull_set "${domain}" WATCH_RESULT "${result}"
+    origin_pull_watch_log "Watch finished: ${result}."
+}
+
+# Start origin_pull_watch in the background, as a systemd unit of its own so it keeps running
+# after the menu closes or the SSH session ends. A watch already running for the domain is
+# replaced.
+# Usage: origin_pull_start_watch <domain>
+function origin_pull_start_watch() {
+    local domain="$1" unit="es-origin-pull-watch-$1"
+    # shellcheck disable=SC2016 # expanded by the background shell, which gets the domain as $1
+    local cmd='source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh > /dev/null 2>&1 && origin_pull_watch "$1"'
+    origin_pull_set "${domain}" WATCH_UNTIL "$(( $(origin_pull_now) + ORIGIN_PULL_WATCH_CHECKS * ORIGIN_PULL_WATCH_SECONDS ))"
+    origin_pull_set "${domain}" WATCH_RESULT running
+    if command -v systemd-run > /dev/null 2>&1; then
+        systemctl stop "${unit}.service" > /dev/null 2>&1
+        systemd-run --quiet --collect --unit "${unit}" bash -c "${cmd}" _ "${domain}" && return 0
+    fi
+    setsid bash -c "${cmd}" _ "${domain}" > /dev/null 2>&1 < /dev/null &
+}
+
+# The watch, in one line for the menu (nothing when the domain has none)
+# Usage: origin_pull_watch_status <domain>
+function origin_pull_watch_status() {
+    local until result
+    until="$(origin_pull_get "$1" WATCH_UNTIL)"
+    result="$(origin_pull_get "$1" WATCH_RESULT)"
+    [[ -n "${until}" ]] || return 0
+    if [[ "${result}" == "running" && "${until}" -gt "$(origin_pull_now)" ]]; then
+        echo "running until $(date -d "@${until}" '+%H:%M' 2> /dev/null), checking the site every minute ($(origin_pull_log "$1"))"
+    elif [[ "${result}" == "running" ]]; then
+        echo "stopped before it finished (was the server restarted?) ($(origin_pull_log "$1"))"
+    else
+        echo "finished at $(date -d "@${until}" '+%H:%M' 2> /dev/null): ${result} ($(origin_pull_log "$1"))"
+    fi
+}
+
+# The menu's retry when Cloudflare's requests are refused, for a domain switching back or one on
+# Cloudflare's shared certificate (a zone left presenting no client certificate): Authenticated
+# Origin Pulls off and on now, checked through Cloudflare, retried with waits. A domain switching
+# back then gets the background watch.
+# Usage: origin_pull_retry_shared <domain>
+function origin_pull_retry_shared() {
+    local domain="$1" phase zone
+    phase="$(origin_pull_get "${domain}" PHASE)"
+    case "${phase}" in
+        "" | disabling) ;;
+        *) echo "✗ NOT RETRIED: ${domain} uses its own certificate; switch it back first."; return 1 ;;
+    esac
+    cf_enabled || { echo "✗ NOT RETRIED: the options file has no Cloudflare email and Global API key."; return 1; }
+    if [[ -z "${phase}" ]]; then
+        zone="$(cf_zone_id "${domain}")"
+        [[ -n "${zone}" ]] || { echo "✗ NOT RETRIED: no active Cloudflare zone named ${domain} for these credentials."; return 1; }
+        if origin_pull_restore_shared "${zone}" "${domain}" "${ORIGIN_PULL_RETRY_WAITS}"; then
+            echo ""
+            echo "✓ CLOUDFLARE PRESENTS ITS SHARED CERTIFICATE AGAIN: ${domain} answers through Cloudflare."
+            return 0
+        fi
+        echo ""
+        echo "✗ STILL REFUSED: Cloudflare presents no client certificate to ${domain} after $(wc -w <<< "${ORIGIN_PULL_RETRY_WAITS}" | tr -d ' ') tries."
+        echo "  In Cloudflare, check SSL/TLS >> Origin Server >> Authenticated Origin Pulls, and any"
+        echo "  zone-level certificate listed there."
+        return 1
+    fi
+    zone="$(origin_pull_get "${domain}" ZONE_ID)"
+    if origin_pull_restore_shared "${zone}" "${domain}" "${ORIGIN_PULL_RETRY_WAITS}"; then
+        origin_pull_set "${domain}" RESTORE_PENDING
+        origin_pull_start_watch "${domain}"
+        echo ""
+        echo "✓ CLOUDFLARE PRESENTS ITS SHARED CERTIFICATE AGAIN: ${domain} answers through Cloudflare."
+        echo "  Background check: $(origin_pull_watch_status "${domain}")"
+        return 0
+    fi
+    origin_pull_set "${domain}" RESTORE_PENDING 1
+    origin_pull_start_watch "${domain}"
+    echo ""
+    echo "✗ STILL REFUSED: Cloudflare presents no client certificate to ${domain} after $(wc -w <<< "${ORIGIN_PULL_RETRY_WAITS}" | tr -d ' ') tries."
+    echo "  The background check keeps switching Authenticated Origin Pulls off and on while the site is"
+    echo "  refused, and the daily maintenance tries again. In Cloudflare, the same switch is"
+    echo "  SSL/TLS >> Origin Server >> Authenticated Origin Pulls (off, then on)."
+    echo "  Background check: $(origin_pull_watch_status "${domain}")"
+    return 1
+}
+
+
+# ----------------------------------------------------------------
 # Switching on and off (Domain Configuration Tools)
 
-# Switch the domain to its own ML-DSA-44 client certificate (the transition phase)
+# Switch the domain to its own ML-DSA-44 client certificate (the transition phase), ending with a
+# line that says whether it did
 # Usage: origin_pull_enable <domain>
 function origin_pull_enable() {
+    if [[ -n "$(origin_pull_get "$1" PHASE)" ]]; then
+        echo "✗ NOT SWITCHED: $1 already uses its own origin certificate ($(origin_pull_status "$1"))."
+        return 1
+    fi
+    origin_pull_switch_on "$1" && return 0
+    echo ""
+    echo "✗ NOT SWITCHED: $1 still uses Cloudflare's shared certificate; nothing was changed."
+    return 1
+}
+
+# The steps of origin_pull_enable. Every failure leaves the domain as it was.
+# Usage: origin_pull_switch_on <domain>
+function origin_pull_switch_on() {
     local domain="$1" dir ssl_dir zone existing new id expires answer
     dir="$(origin_pull_dir "${domain}")"
     ssl_dir="$(origin_pull_ssl_dir "${domain}")"
-    if [[ -n "$(origin_pull_get "${domain}" PHASE)" ]]; then
-        echo "${domain} already uses its own origin certificate: $(origin_pull_status "${domain}")"
-        return 1
-    fi
     cf_enabled || { echo "Error: the options file has no Cloudflare email and Global API key." >&2; return 1; }
     origin_pull_nginx_supported || { echo "Error: Nginx must be built with OpenSSL 3.5 or later to check an ML-DSA certificate. Update Nginx first." >&2; return 1; }
     origin_pull_find_openssl || { echo "Error: no OpenSSL on this server can make ML-DSA keys (it needs OpenSSL 3.5 or later)." >&2; return 1; }
@@ -429,9 +620,10 @@ function origin_pull_enable() {
             || echo "Warning: zone-level Authenticated Origin Pulls could not be switched on; turn it on in Cloudflare (SSL/TLS >> Origin Server)." >&2
     fi
     echo ""
-    echo "Done: ${domain}'s zone now presents its own ML-DSA-44 certificate (expires ${expires})."
-    echo "Cloudflare rolls it out over a few minutes. Nginx accepts both certificates until the daily"
-    echo "maintenance, at least 24 hours from now, makes it accept only ${domain}'s own."
+    echo "✓ SWITCHED TO THE SITE'S OWN CERTIFICATE: ${domain}'s Cloudflare zone now presents its own"
+    echo "  ML-DSA-44 client certificate (expires ${expires})."
+    echo "  Cloudflare rolls it out over about 5 minutes. Nginx accepts both certificates until the daily"
+    echo "  maintenance after $(origin_pull_until "${domain}"), then only ${domain}'s own."
 }
 
 # Switch the domain back to Cloudflare's shared certificate (the disabling phase)
@@ -440,17 +632,23 @@ function origin_pull_disable() {
     local domain="$1" phase zone id
     phase="$(origin_pull_get "${domain}" PHASE)"
     case "${phase}" in
-        "") echo "${domain} already uses Cloudflare's shared certificate."; return 1 ;;
-        disabling) echo "${domain} is already switching back: $(origin_pull_status "${domain}")"; return 1 ;;
+        "") echo "✗ NOT SWITCHED BACK: ${domain} already uses Cloudflare's shared certificate."; return 1 ;;
+        disabling) echo "✗ NOT SWITCHED BACK: ${domain} is already switching back ($(origin_pull_status "${domain}"))."; return 1 ;;
     esac
-    cf_enabled || { echo "Error: the options file has no Cloudflare email and Global API key." >&2; return 1; }
+    cf_enabled || { echo "✗ NOT SWITCHED BACK: the options file has no Cloudflare email and Global API key; nothing was changed."; return 1; }
     zone="$(origin_pull_get "${domain}" ZONE_ID)"
-    echo "Nginx: trusting both CAs while Cloudflare switches back..."
-    origin_pull_set_trust "${domain}" "$(origin_pull_ssl_dir "${domain}")/origin-pull-transition.pem" || return 1
+    echo "Nginx: accepting both certificates while Cloudflare switches back..."
+    if ! origin_pull_set_trust "${domain}" "$(origin_pull_ssl_dir "${domain}")/origin-pull-transition.pem"; then
+        echo "✗ NOT SWITCHED BACK: ${domain} still uses its own certificate; nothing was changed."
+        return 1
+    fi
+    echo "Deleting ${domain}'s certificate from its Cloudflare zone..."
     for id in $(origin_pull_get "${domain}" CERT_ID) $(origin_pull_get "${domain}" OLD_CERT_ID); do
         if ! origin_pull_delete_cert "${zone}" "${id}"; then
             origin_pull_set_trust "${domain}" "$(origin_pull_trust_file "${domain}")"
-            echo "Error: Cloudflare did not delete the certificate (${id}); nothing else was changed. Try again later." >&2
+            echo ""
+            echo "✗ NOT SWITCHED BACK: Cloudflare did not delete the certificate (${id}). ${domain} still uses"
+            echo "  its own certificate; nothing was changed. Try again later."
             return 1
         fi
     done
@@ -461,17 +659,33 @@ function origin_pull_disable() {
     echo "Switching Cloudflare back to its shared certificate. Until it has, usually within one to two"
     echo "minutes, Cloudflare presents no client certificate and ${domain} refuses its requests (HTTP 400)."
     if origin_pull_restore_shared "${zone}" "${domain}"; then
-        echo "Done: ${domain}'s certificate is deleted from Cloudflare. Nginx accepts both certificates until the"
-        echo "daily maintenance, at least 24 hours from now, makes it accept only Cloudflare's shared one again."
+        origin_pull_start_watch "${domain}"
+        echo ""
+        echo "✓ SWITCHED BACK TO CLOUDFLARE'S SHARED CERTIFICATE: ${domain}'s own certificate is deleted from"
+        echo "  Cloudflare, and the site answers through Cloudflare."
+        echo "  Background check: $(origin_pull_watch_status "${domain}")."
+        echo "  It switches Authenticated Origin Pulls off and on again if the site is refused."
+        echo "  Nginx accepts both certificates until the daily maintenance after $(origin_pull_until "${domain}"), then only"
+        echo "  Cloudflare's shared one."
         return 0
     fi
     echo "Cloudflare did not switch back to its shared certificate: uploading ${domain}'s own certificate again..."
     if origin_pull_reupload "${domain}" "${zone}"; then
-        echo "Error: switching back did not take. ${domain} uses its own certificate again; Cloudflare rolls it out over a few minutes. Try switching back later." >&2
+        echo ""
+        echo "✗ NOT SWITCHED BACK: Cloudflare presented no client certificate after $(wc -w <<< "${ORIGIN_PULL_RESTORE_WAITS}" | tr -d ' ') tries, so switching"
+        echo "  back did not take. ${domain} uses its own certificate again; the site answers once Cloudflare"
+        echo "  rolls it out (about 5 minutes). Try switching back later."
         return 1
     fi
     origin_pull_set "${domain}" RESTORE_PENDING 1
-    echo "Error: Cloudflare presents no client certificate to ${domain} until Authenticated Origin Pulls is switched off and on again (SSL/TLS >> Origin Server in Cloudflare); the daily maintenance tries again." >&2
+    origin_pull_start_watch "${domain}"
+    echo ""
+    echo "✗ NOT SWITCHED BACK, AND THE SITE IS REFUSED: Cloudflare presents no client certificate to ${domain},"
+    echo "  and uploading the site's own certificate again failed too."
+    echo "  The background check keeps switching Authenticated Origin Pulls off and on while the site is"
+    echo "  refused, and the daily maintenance tries again. In Cloudflare, the same switch is"
+    echo "  SSL/TLS >> Origin Server >> Authenticated Origin Pulls (off, then on)."
+    echo "  Background check: $(origin_pull_watch_status "${domain}")"
     return 1
 }
 
@@ -495,24 +709,82 @@ function origin_pull_reupload() {
     return 0
 }
 
-# A domain's status in one line
+# When the current phase's 24 hours end (YYYY-MM-DD HH:MM)
+# Usage: origin_pull_until <domain>
+function origin_pull_until() {
+    local since
+    since="$(origin_pull_get "$1" SINCE)"
+    date -d "@$(( ${since:-0} + ORIGIN_PULL_WAIT_SECONDS ))" '+%Y-%m-%d %H:%M' 2> /dev/null
+}
+
+# Which daily maintenance acts next: "the daily maintenance after <time>", or once the 24 hours
+# are over, "the next daily maintenance (the 24 hours ended <time>)"
+# Usage: origin_pull_when <domain>
+function origin_pull_when() {
+    local since
+    since="$(origin_pull_get "$1" SINCE)"
+    if [[ "$(origin_pull_now)" -lt "$(( ${since:-0} + ORIGIN_PULL_WAIT_SECONDS ))" ]]; then
+        echo "the daily maintenance after $(origin_pull_until "$1")"
+    else
+        echo "the next daily maintenance (the 24 hours ended $(origin_pull_until "$1"))"
+    fi
+}
+
+# A domain's status in one line (es.debug)
 # Usage: origin_pull_status <domain>
 function origin_pull_status() {
-    local since until
-    since="$(origin_pull_get "$1" SINCE)"
-    until="$(date -d "@$(( ${since:-0} + ORIGIN_PULL_WAIT_SECONDS ))" '+%Y-%m-%d %H:%M' 2> /dev/null)"
     case "$(origin_pull_get "$1" PHASE)" in
-        transition) echo "own ML-DSA-44 certificate, rolling out: both certificates accepted until the daily maintenance after ${until}" ;;
+        transition) echo "own ML-DSA-44 certificate, rolling out: both certificates accepted until the daily maintenance after $(origin_pull_until "$1")" ;;
         enforced) echo "own ML-DSA-44 certificate only (client certificate expires $(origin_pull_get "$1" CERT_EXPIRES))" ;;
         disabling)
             if [[ -n "$(origin_pull_get "$1" RESTORE_PENDING)" ]]; then
                 echo "switching back, but Cloudflare presents no client certificate yet: the daily maintenance retries (or switch Authenticated Origin Pulls off and on in Cloudflare)"
             else
-                echo "switching back: both certificates accepted until the daily maintenance after ${until}"
+                echo "switching back to Cloudflare's shared certificate: both certificates accepted until the daily maintenance after $(origin_pull_until "$1")"
             fi
             ;;
         *) echo "Cloudflare's shared certificate" ;;
     esac
+}
+
+# The menu's view of a domain: where it stands, a check through Cloudflare, the background watch,
+# and what happens next. Sets ORIGIN_PULL_REFUSED=1 when Cloudflare's requests are refused.
+# Usage: origin_pull_report <domain>
+function origin_pull_report() {
+    local domain="$1" phase since now check rc=0 watch next=""
+    phase="$(origin_pull_get "${domain}" PHASE)"
+    since="$(origin_pull_get "${domain}" SINCE)"
+    case "${phase}" in
+        transition)
+            now="the site's own ML-DSA-44 certificate, rolling out (switched on $(date -d "@${since:-0}" '+%Y-%m-%d %H:%M' 2> /dev/null))"
+            next="$(origin_pull_when "${domain}") makes Nginx accept only the site's own certificate"
+            ;;
+        enforced)
+            now="the site's own ML-DSA-44 certificate, enforced (client certificate expires $(origin_pull_get "${domain}" CERT_EXPIRES))"
+            next="the daily maintenance renews the client certificate 60 days before it expires"
+            ;;
+        disabling)
+            now="switching back to Cloudflare's shared certificate (started $(date -d "@${since:-0}" '+%Y-%m-%d %H:%M' 2> /dev/null))"
+            if [[ -n "$(origin_pull_get "${domain}" RESTORE_PENDING)" ]]; then
+                next="Cloudflare presented no client certificate at the last try; the daily maintenance switches Authenticated Origin Pulls off and on again"
+            else
+                next="$(origin_pull_when "${domain}") makes Nginx accept only Cloudflare's shared certificate"
+            fi
+            ;;
+        *) now="Cloudflare's shared certificate (the same one for every Cloudflare customer)" ;;
+    esac
+    # shellcheck disable=SC2034 # read by the Domain Configuration Tools menu
+    ORIGIN_PULL_REFUSED=0
+    check="$(origin_pull_site_check "${domain}")" || rc=$?
+    # shellcheck disable=SC2034
+    [[ "${rc}" -eq 1 ]] && ORIGIN_PULL_REFUSED=1
+    printf '  %-8s%s\n' "Now:" "${now}" "Check:" "${check}"
+    if [[ "${phase}" == "disabling" ]]; then
+        watch="$(origin_pull_watch_status "${domain}")"
+        [[ -n "${watch}" ]] && printf '  %-8s%s\n' "Watch:" "${watch}"
+    fi
+    [[ -n "${next}" ]] && printf '  %-8s%s\n' "Next:" "${next}"
+    return 0
 }
 
 
@@ -619,9 +891,16 @@ function origin_pull_daily() {
                 ;;
             enforced) origin_pull_check_enforced "${domain}" || failures=1 ;;
             disabling)
-                if (( now - ${since:-now} >= ORIGIN_PULL_WAIT_SECONDS )); then
-                    origin_pull_finish_disable "${domain}" || failures=1
+                (( now - ${since:-now} >= ORIGIN_PULL_WAIT_SECONDS )) || continue
+                # Nginx still accepts both certificates, so a refused request means Cloudflare
+                # presents none: switch Cloudflare back again, and finish after another 24 hours
+                if ! origin_pull_live_check "${domain}"; then
+                    echo "${domain}: Cloudflare's requests are refused (no client certificate); switching Authenticated Origin Pulls off and on again before finishing the switch back..."
+                    origin_pull_after_delete "${domain}" "$(origin_pull_get "${domain}" ZONE_ID)" || { failures=1; continue; }
+                    origin_pull_set "${domain}" SINCE "$(origin_pull_now)"
+                    continue
                 fi
+                origin_pull_finish_disable "${domain}" || failures=1
                 ;;
         esac
     done
@@ -660,10 +939,8 @@ function origin_pull_reset_zone() {
         fi
     done
     [[ "${removed}" -eq 1 ]] || return 0
-    # Read by configure_cloudflare_settings, which then leaves zone-level AOP off
-    # shellcheck disable=SC2034 # read by configure_cloudflare_settings
-    ORIGIN_PULL_ZONE_RESET=1
-    if origin_pull_restore_shared "${zone}"; then
+    echo "  Switching Cloudflare back to its shared certificate (a few minutes: a switch after each wait)..."
+    if origin_pull_restore_shared "${zone}" > /dev/null; then
         echo "  ✓ Cloudflare switched back to its shared certificate (for a few minutes, some requests may still be refused)"
     else
         echo "  ✗ Switching Cloudflare back to its shared certificate failed: switch Authenticated Origin Pulls off and on in SSL/TLS >> Origin Server, or Cloudflare's requests are refused"

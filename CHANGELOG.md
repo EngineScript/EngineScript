@@ -4,6 +4,16 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-08
+
+### 🐛 FIXES
+
+- **Switching a site back from its own Cloudflare origin certificate no longer leaves it refusing Cloudflare's requests later:** after a switch back, Cloudflare presented its shared certificate for about 13 minutes and then no client certificate at all, so the site answered HTTP 400 until someone switched Authenticated Origin Pulls off and on again in Cloudflare. The switch back now leaves the zone's own Authenticated Origin Pulls setting on, which keeps the shared certificate in place. The same applies to Create Domain and Import Domain when they remove an old origin certificate, and to Remove Domain.
+  - **A background check:** after a switch back, EngineScript checks the site through Cloudflare every minute for 30 minutes and switches Authenticated Origin Pulls off and on again if it is refused (log: `/var/log/EngineScript/origin-pull-<domain>.log`).
+  - **The daily maintenance:** before it finishes a switch back, it checks the site through Cloudflare, and switches Cloudflare back again instead if the site is refused.
+  - **The menu:** **Cloudflare Origin Certificate** now shows where the site stands, a check of the site through Cloudflare, and what happens next, and each switch ends with a line that says whether it worked. While a site is switching back, the menu no longer just repeats its status: it says the switch finishes on its own, or, if the site is refused, offers to switch Authenticated Origin Pulls off and on again. The same offer appears for a site on the shared certificate that is refused.
+  - **If a site of yours is refused now:** open the menu item for the site and accept the offer to switch Authenticated Origin Pulls off and on.
+
 ## 2026-12-05
 
 ### ✨ NEW
