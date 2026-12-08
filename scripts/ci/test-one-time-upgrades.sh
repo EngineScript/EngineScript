@@ -302,9 +302,30 @@ check "a server without the files is fine, and gets none" "$(run_auth_upgrade):$
 
 echo "migrate_nginx_pq_preference"
 PQ_ROOT="${WORK}/pq"
-PQ_TEMPLATES="${REPO_ROOT}/config/etc/nginx"
+# The key exchange files as EngineScript installed them from 2026-12-02 until 2026-12-07, before
+# migrate_nginx_key_exchange_p384: the current ones with the earlier list and comment. This
+# upgrade's result is checked against them, and the next upgrade starts from them.
+PQ_TEMPLATES="${WORK}/pq-templates"
+p384_old_files() {
+  mkdir -p "$1/ssl" "$1/admin"
+  awk '
+    /^# X25519MLKEM768 is a hybrid post-quantum key exchange/ {
+      print "# X25519MLKEM768 is a hybrid post-quantum key exchange (OpenSSL 3.5 or newer). The \"/\" makes it"
+      print "# a group of its own that OpenSSL prefers over the classical ones, so a client that sends an X25519"
+      print "# or P-256 key share first but also offers X25519MLKEM768 is asked for that instead (one extra"
+      print "# round trip). Cloudflare and current browsers send it first. Admin.localhost.conf, the default"
+      print "# server, has the same line: Nginx takes this list from the default server."
+      skip = 1; next
+    }
+    skip && /^#/ { next }
+    { skip = 0; sub(/X25519MLKEM768\/P-384\/X25519;/, "X25519MLKEM768/X25519:P-256:P-384;"); print }
+  ' "${REPO_ROOT}/config/etc/nginx/ssl/sslshared.conf" > "$1/ssl/sslshared.conf"
+  sed 's#X25519MLKEM768/P-384/X25519;#X25519MLKEM768/X25519:P-256:P-384;#' "${REPO_ROOT}/config/etc/nginx/admin/admin.localhost.conf" > "$1/admin/admin.localhost.conf"
+}
+p384_old_files "${PQ_TEMPLATES}"
+cp "${REPO_ROOT}/config/etc/nginx/nginx.conf" "${PQ_TEMPLATES}/nginx.conf"
 PQ_FILES=(ssl/sslshared.conf admin/admin.localhost.conf nginx.conf)
-# The three files as the previous version installed them: the current ones without the change
+# The three files as the version before that installed them: without the change
 old_pq_files() {
   rm -rf "${PQ_ROOT}"
   mkdir -p "${PQ_ROOT}/ssl" "${PQ_ROOT}/admin"
@@ -326,7 +347,7 @@ run_pq_upgrade() {
   ES_NGINX_ROOT="${PQ_ROOT}" migrate_nginx_pq_preference > /dev/null 2>&1 || status=$?
   echo "${status}:$(wc -l < "${PQ_RELOADS}" | tr -d ' ')"
 }
-# "same" for each of the three files that matches the current one
+# "same" for each of the three files that matches the one of 2026-12-02
 pq_same() {
   local file out=""
   for file in "${PQ_FILES[@]}"; do
@@ -350,7 +371,7 @@ old_pq_files
 check "the old files have the old list and no \$ssl_curve" \
   "$(grep -c 'X25519MLKEM768:X25519:P-256:P-384;' "${PQ_ROOT}/ssl/sslshared.conf" "${PQ_ROOT}/admin/admin.localhost.conf" | cut -d: -f2 | paste -sd' ' -):$(grep -c 'ssl_curve' "${PQ_ROOT}/nginx.conf" || true)" "1 1:0"
 check "the upgrade succeeds and reloads Nginx once" "$(run_pq_upgrade)" "0:1"
-check "all three files now match the current ones" "$(pq_same)" "same same same"
+check "all three files now match the ones of 2026-12-02" "$(pq_same)" "same same same"
 check "no backup files are left" "$(pq_files)" "3"
 check "running it again changes nothing" "$(run_pq_upgrade):$(pq_same)" "0:1:same same same"
 
@@ -388,6 +409,92 @@ NGINX_ACTIVE=0
 unset -f nginx systemctl
 rm -rf "${PQ_ROOT}"
 check "a server without the files is fine, and gets none" "$(run_pq_upgrade):$([[ -e "${PQ_ROOT}" ]] && echo created || echo absent)" "0:2:absent"
+
+echo "migrate_nginx_key_exchange_p384"
+P384_ROOT="${WORK}/p384"
+P384_TEMPLATES="${REPO_ROOT}/config/etc/nginx"
+P384_FILES=(ssl/sslshared.conf admin/admin.localhost.conf)
+old_p384_files() { rm -rf "${P384_ROOT}"; p384_old_files "${P384_ROOT}"; }
+P384_RELOADS="${WORK}/p384-reloads"
+: > "${P384_RELOADS}"
+# "<exit status>:<reloads so far>"
+run_p384_upgrade() {
+  local status=0
+  ES_NGINX_ROOT="${P384_ROOT}" migrate_nginx_key_exchange_p384 > /dev/null 2>&1 || status=$?
+  echo "${status}:$(wc -l < "${P384_RELOADS}" | tr -d ' ')"
+}
+# For each file: "same" when it matches the current one, "before" when it is still the 2026-12-02 one
+p384_state() {
+  local file out=""
+  for file in "${P384_FILES[@]}"; do
+    if cmp -s "${P384_ROOT}/${file}" "${P384_TEMPLATES}/${file}"; then
+      out+="same "
+    elif cmp -s "${P384_ROOT}/${file}" "${PQ_TEMPLATES}/${file}"; then
+      out+="before "
+    else
+      out+="${file} "
+    fi
+  done
+  echo "${out% }"
+}
+p384_files() { find "${P384_ROOT}" -type f | wc -l | tr -d ' '; }
+p384_lines() { grep -hE '^[[:space:]]*ssl_ecdh_curve ' "${P384_ROOT}/ssl/sslshared.conf" "${P384_ROOT}/admin/admin.localhost.conf" | sed 's/^[[:space:]]*//' | sort -u; }
+NGINX_T=0
+NGINX_ACTIVE=0
+nginx() { return "${NGINX_T}"; }
+systemctl() {
+  case "$1" in
+    reload) echo reload >> "${P384_RELOADS}" ;;
+    is-active) return "${NGINX_ACTIVE}" ;;
+    *) ;;
+  esac
+  return 0
+}
+old_p384_files
+check "the old files have the list of 2026-12-02" "$(p384_lines):$(p384_state)" "ssl_ecdh_curve X25519MLKEM768/X25519:P-256:P-384;:before before"
+check "the upgrade succeeds and reloads Nginx once" "$(run_p384_upgrade)" "0:1"
+check "both files now match the current ones, sslshared.conf's comment included" "$(p384_state)" "same same"
+check "the list is the hybrid exchange, then P-384, then X25519, without P-256" "$(p384_lines)" "ssl_ecdh_curve X25519MLKEM768/P-384/X25519;"
+check "no backup files are left" "$(p384_files)" "2"
+check "running it again changes nothing, and does not reload Nginx" "$(run_p384_upgrade):$(p384_state)" "0:1:same same"
+
+old_p384_files
+sed -i 's#ssl_ecdh_curve X25519MLKEM768/X25519:P-256:P-384;#ssl_ecdh_curve X25519MLKEM768/X25519;#' "${P384_ROOT}/admin/admin.localhost.conf"
+for f in "${P384_FILES[@]}"; do cp "${P384_ROOT}/${f}" "${WORK}/p384-before-$(basename "${f}")"; done
+p384_unchanged() {
+  local f out=""
+  for f in "${P384_FILES[@]}"; do
+    if cmp -s "${P384_ROOT}/${f}" "${WORK}/p384-before-$(basename "${f}")"; then out+="same "; else out+="${f} "; fi
+  done
+  echo "${out% }"
+}
+check "a key exchange line the owner changed is reported, and Nginx is not reloaded" "$(run_p384_upgrade)" "1:1"
+check "and no file is changed" "$(p384_unchanged):$(p384_files)" "same same:2"
+
+old_p384_files
+for f in "${P384_FILES[@]}"; do cp "${P384_ROOT}/${f}" "${WORK}/p384-before-$(basename "${f}")"; done
+NGINX_T=1
+check "a failed nginx -t is reported, and does not reload Nginx" "$(run_p384_upgrade)" "1:1"
+check "and puts both files back" "$(p384_unchanged):$(p384_files)" "same same:2"
+NGINX_T=0
+
+old_p384_files
+sed -i 's|^# round trip). Cloudflare and current browsers send it first.*|& Our own note.|' "${P384_ROOT}/ssl/sslshared.conf"
+check "a comment line the owner changed is kept, and the key exchange still changes" \
+  "$(run_p384_upgrade):$(grep -c 'Our own note' "${P384_ROOT}/ssl/sslshared.conf"):$(p384_lines)" "0:2:1:ssl_ecdh_curve X25519MLKEM768/P-384/X25519;"
+
+old_p384_files
+NGINX_ACTIVE=1
+check "a stopped Nginx is not reloaded" "$(run_p384_upgrade):$(p384_state)" "0:2:same same"
+NGINX_ACTIVE=0
+
+# A server set up before 2026-12-02 gets both key exchange upgrades on one update, in their order
+old_pq_files
+check "after the post-quantum upgrade, a server set up before 2026-12-02 ends with the current files" \
+  "$(ES_NGINX_ROOT="${PQ_ROOT}" migrate_nginx_pq_preference > /dev/null 2>&1 && ES_NGINX_ROOT="${PQ_ROOT}" migrate_nginx_key_exchange_p384 > /dev/null 2>&1 && echo ok):$(cmp -s "${PQ_ROOT}/ssl/sslshared.conf" "${P384_TEMPLATES}/ssl/sslshared.conf" && cmp -s "${PQ_ROOT}/admin/admin.localhost.conf" "${P384_TEMPLATES}/admin/admin.localhost.conf" && echo same)" "ok:same"
+unset -f nginx systemctl
+rm -rf "${P384_ROOT}" "${PQ_ROOT}"
+check "a server without the files is fine, and gets none" "$(run_p384_upgrade):$([[ -e "${P384_ROOT}" ]] && echo created || echo absent)" "0:4:absent"
 
 echo "migrate_nginx_block_hidden_files"
 HIDDEN_DIR="${WORK}/hidden"

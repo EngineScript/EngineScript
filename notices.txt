@@ -12,3 +12,4 @@
 #
 # After a change, run: bash .github/scripts/update-readme-notices.sh
 ACTION|2026-12-01|PHP and MariaDB patch releases, including security fixes, are no longer installed automatically. Install them regularly with `es.menu` > Update Software > Update Ubuntu Software, or with `apt update` and `apt upgrade`.
+WARNING|2026-12-08|Your server no longer accepts P-256 for key exchange, and prefers P-384 after hybrid post-quantum X25519MLKEM768, following the NSA's advice of 2026-12-02. If `ENGINESCRIPT_AUTO_UPDATE` is off, run `es.update`. `es.debug` shows the key exchange in use. See Post-Quantum Ready.

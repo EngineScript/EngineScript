@@ -4,6 +4,16 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-08
+
+### 🔒 SECURITY
+
+- **P-256 is no longer accepted, and P-384 is preferred over X25519:** Cloudflare's connections to your server use hybrid post-quantum key exchange (X25519MLKEM768) first, and that does not change. A connection that cannot use it now gets P-384 whenever the other side supports it, and X25519 only when it supports nothing better. Before, Nginx took X25519 or P-256 whenever the other side sent one of those first. The NSA's advisory of 2026-12-02 flags elliptic curves other than P-384 and P-521, Chrome asks servers to move off P-256, and Firefox now prefers P-384 when it cannot use post-quantum key exchange. X25519 stays as the fallback: Cloudflare offers a server only the key exchange it found there before, so a domain moved from an older server can be offered only X25519 until Cloudflare checks the new server. A domain whose old server accepted only P-256 can get Cloudflare's 525 error until then. Visitors connect to Cloudflare, not to your server, so nothing changes for them. `es.debug` shows the key exchange for each kind of client, and that P-256 is refused, under Post-Quantum Key Exchange. The next EngineScript update changes existing servers, tests Nginx's configuration, and reloads Nginx.
+
+### 🐛 FIXES
+
+- **`es.debug`'s post-quantum checks no longer show "failed" after an EngineScript update:** they used the OpenSSL release that EngineScript names for the next Nginx build, which your server does not have until Nginx is updated. They now use the OpenSSL your running Nginx was built with.
+
 ## 2026-12-05
 
 ### ✨ NEW

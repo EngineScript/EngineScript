@@ -291,6 +291,17 @@ if [[ -n "${PQ_SITES[0]:-}" ]]; then
     "| Client offering only X25519MLKEM768 (${PQ_SITES[0]}) | \`$(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519MLKEM768)\` |"
   debug_print "Client sending X25519 first, also offering X25519MLKEM768 | $(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519:X25519MLKEM768)" \
     "| Client sending X25519 first, also offering X25519MLKEM768 | \`$(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519:X25519MLKEM768)\` |"
+  # Classical clients: P-384 (secp384r1) when the client supports it, whatever key share it
+  # sends first; X25519 still works for a client that offers only that; P-256 alone is refused
+  PQ_CLASSICAL="$(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519:P-256:P-384)"
+  debug_print "Client offering only classical X25519, P-256, and P-384 | ${PQ_CLASSICAL}" \
+    "| Client offering only classical X25519, P-256, and P-384 | \`${PQ_CLASSICAL}\` |"
+  PQ_FALLBACK="$(nginx_key_exchange_probe "${PQ_SITES[0]}" X25519)"
+  debug_print "Client offering only classical X25519 (fallback) | ${PQ_FALLBACK}" \
+    "| Client offering only classical X25519 (fallback) | \`${PQ_FALLBACK}\` |"
+  PQ_P256="$(nginx_key_exchange_probe "${PQ_SITES[0]}" P-256)"
+  debug_print "Client offering only P-256 (refused) | ${PQ_P256}" \
+    "| Client offering only P-256 (refused) | \`${PQ_P256}\` |"
 else
   debug_print "Local test | no site yet" "| Local test | no site yet |"
 fi

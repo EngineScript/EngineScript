@@ -94,6 +94,8 @@ ONE_TIME_UPGRADES=(
   migrate_acme_p384_keys
   # Install options: HIGH_SECURITY_SSL is gone (every site gets a P-384 key)
   remove_high_security_ssl_option
+  # Nginx: P-384 preferred over X25519, P-256 dropped, after post-quantum X25519MLKEM768 (security)
+  migrate_nginx_key_exchange_p384
 )
 
 if [[ "${1:-}" == "--record-all" ]]; then
