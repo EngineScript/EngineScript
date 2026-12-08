@@ -1334,7 +1334,6 @@ check "forgetting an upgrade that has no record succeeds" "$?" "0"
 echo "run_upgrades and the update's summary"
 export ENGINESCRIPT_UPGRADES_FAILED_FILE="${WORK}/var/lib/enginescript/upgrades-failed.conf"
 ES_STEP_ERROR_LOG="${WORK}/step-errors.log"
-IP_ADDRESS="192.0.2.1"
 # The errors each upgrade left, collected rather than appended to the server's log
 print_last_errors() {
   if [[ -s "${ES_STEP_ERROR_LOG}" ]]; then
