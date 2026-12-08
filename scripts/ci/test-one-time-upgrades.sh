@@ -1245,8 +1245,11 @@ apt_update_with_retry() {
 get_installed_php_versions() { printf '%s\n' 8.4 8.5; }
 dpkg-query() {
   local pkg="${*: -1}" ver
-  for ver in ${SOAP_HAVE}; do
+  for ver in ${SOAP_HAVE:-}; do
     [[ "${pkg}" == "php${ver}-soap" ]] && echo "install ok installed" && return 0
+  done
+  for ver in ${IGBINARY_HAVE:-}; do
+    [[ "${pkg}" == "php${ver}-igbinary" ]] && echo "install ok installed" && return 0
   done
   return 1
 }
@@ -1271,11 +1274,21 @@ check "a failed install is reported, so the next update tries again; the lists a
 check "lists that cannot be refreshed: nothing is installed, and the next update tries again" "$(run_soap_upgrade "" "" 1)" \
   "1:apt lists refreshed;"
 echo "ensure_php_igbinary"
-rm -f "${WORK}/soap-calls"
-SOAP_HAVE="" SOAP_FAIL="" ensure_php_igbinary > /dev/null 2>&1
-check "igbinary is installed the same way" "$(tr '\n' ';' < "${WORK}/soap-calls")" \
-  "apt-get php8.4-igbinary;systemctl reload php8.4-fpm;apt-get php8.5-igbinary;systemctl reload php8.5-fpm;"
-unset -f get_installed_php_versions dpkg-query apt-get systemctl run_soap_upgrade apt_update_with_retry
+# The same stand-ins: IGBINARY_HAVE lists the versions that already have php-igbinary
+run_igbinary_upgrade() {
+  local status=0
+  rm -f "${WORK}/soap-calls"
+  SOAP_HAVE="" SOAP_FAIL="" IGBINARY_HAVE="$1" SOAP_UPDATE_FAIL="${2:-}" ensure_php_igbinary > /dev/null 2>&1 || status=$?
+  echo "${status}:$(tr '\n' ';' 2> /dev/null < "${WORK}/soap-calls")"
+}
+apt-mark() { echo "apt-mark $*" >> "${WORK}/soap-calls"; }
+check "igbinary is installed the same way, from lists refreshed once" "$(run_igbinary_upgrade "")" \
+  "0:apt lists refreshed;apt-get php8.4-igbinary;systemctl reload php8.4-fpm;apt-get php8.5-igbinary;systemctl reload php8.5-fpm;"
+check "installed copies are only marked as installed by hand, and the lists are not refreshed" "$(run_igbinary_upgrade "8.4 8.5")" \
+  "0:apt-mark manual php8.4-igbinary;apt-mark manual php8.5-igbinary;"
+check "lists that cannot be refreshed: nothing is installed, and the next update tries again" "$(run_igbinary_upgrade "8.4" 1)" \
+  "1:apt-mark manual php8.4-igbinary;apt lists refreshed;"
+unset -f get_installed_php_versions dpkg-query apt-get apt-mark systemctl run_soap_upgrade run_igbinary_upgrade apt_update_with_retry
 
 echo "migrate_php_fpm_oom_policy"
 # PHP 8.5 has EngineScript's override as earlier versions wrote it; PHP 8.4's folder holds only

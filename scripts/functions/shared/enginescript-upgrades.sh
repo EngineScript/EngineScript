@@ -283,13 +283,22 @@ function remove_site_list_variable_sources() {
 # adds it where it is missing (then PHP-FPM reloads to load the extension). apt can update the
 # rest of PHP with it, so dpkg is told to keep EngineScript's configuration files: a scheduled
 # update has nobody to answer its question.
+#
+# As for SOAP (ensure_php_soap), apt's package lists are refreshed first, once and only when a
+# package is missing: an install from lists older than the PHP repository's latest release asks
+# for a file it no longer serves (404 Not Found). When the lists cannot be refreshed, nothing is
+# installed and the upgrade runs again on the next update.
 function ensure_php_igbinary() {
-    local ver failures=0
+    local ver failures=0 lists_refreshed=0
     while IFS= read -r ver; do
         [[ -n "${ver}" ]] || continue
         if package_is_installed "php${ver}-igbinary"; then
             apt-mark manual "php${ver}-igbinary" > /dev/null
             continue
+        fi
+        if [[ "${lists_refreshed}" -eq 0 ]]; then
+            apt_update_with_retry > /dev/null || return 1
+            lists_refreshed=1
         fi
         echo "Installing php${ver}-igbinary..."
         if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
