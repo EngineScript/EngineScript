@@ -6,6 +6,10 @@ Changes are organized by date, with the most recent changes listed first.
 
 ## 2026-12-08
 
+### 🔄 CHANGED
+
+- **The EngineScript update lists the one-time upgrades it applied:** when an update brings your server up to EngineScript's current setup (a new Nginx security rule, say, or a package that is no longer needed), the end of its output now lists each of those changes in plain words, below "EngineScript has been updated". One that did not finish is listed there too, with a warning, instead of partway through the update. Before, each upgrade printed one line as it ran, which the rest of the update pushed off the screen. When the daily maintenance's update applies them, you also get a Pushbullet note listing them, if you have set a Pushbullet token. An update that applies none prints nothing extra.
+
 ### 🐛 FIXES
 
 - **Switching a site back from its own Cloudflare origin certificate no longer leaves it refusing Cloudflare's requests later:** after a switch back, Cloudflare presented its shared certificate for about 13 minutes and then no client certificate at all, so the site answered HTTP 400 until someone switched Authenticated Origin Pulls off and on again in Cloudflare. The switch back now leaves the zone's own Authenticated Origin Pulls setting on, which keeps the shared certificate in place. The same applies to Create Domain and Import Domain when they remove an old origin certificate, and to Remove Domain.
@@ -13,6 +17,7 @@ Changes are organized by date, with the most recent changes listed first.
   - **The daily maintenance:** before it finishes a switch back, it checks the site through Cloudflare, and switches Cloudflare back again instead if the site is refused.
   - **The menu:** **Cloudflare Origin Certificate** now shows where the site stands, a check of the site through Cloudflare, and what happens next, and each switch ends with a line that says whether it worked. While a site is switching back, the menu no longer just repeats its status: it says the switch finishes on its own, or, if the site is refused, offers to switch Authenticated Origin Pulls off and on again. The same offer appears for a site on the shared certificate that is refused.
   - **If a site of yours is refused now:** open the menu item for the site and accept the offer to switch Authenticated Origin Pulls off and on.
+- **Installing PHP's SOAP extension on existing servers no longer fails over old package lists:** the update that adds SOAP to servers set up before it was part of the install asked apt for the build its package lists named. The PHP repository keeps only its latest builds, so on a server whose lists were older than the latest PHP release, the install failed with "404 Not Found", and again on every update. It now refreshes apt's package lists first. Servers where it failed get SOAP with the next EngineScript update.
 
 ## 2026-12-05
 

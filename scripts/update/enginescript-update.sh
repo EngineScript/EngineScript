@@ -90,8 +90,16 @@ echo ""
 
 # --------------------------------------------------------
 # One-time upgrades for servers installed by earlier versions (each runs once per server). One
-# that fails is reported by the script and runs again on the next update; the update carries on.
-run_step "Auto-Upgrades" /usr/local/bin/enginescript/scripts/functions/auto-upgrade/normal-auto-upgrade.sh || true
+# that fails runs again on the next update; the update carries on. The script writes what it
+# applied and what failed to UPGRADE_SUMMARY, printed at the end of the update, and on a
+# scheduled update (--scheduled) sends the admin a note listing the upgrades it applied.
+UPGRADE_SUMMARY="$(mktemp)"
+trap 'rm -f "${UPGRADE_SUMMARY}"' EXIT
+UPGRADE_ARGS=(--report "${UPGRADE_SUMMARY}")
+if [[ "${SCHEDULED}" == "1" ]]; then
+    UPGRADE_ARGS+=(--scheduled)
+fi
+run_step "Auto-Upgrades" /usr/local/bin/enginescript/scripts/functions/auto-upgrade/normal-auto-upgrade.sh "${UPGRADE_ARGS[@]}" || true
 
 # MariaDB's patch releases come through apt. Servers installed before 2026-12 have a repository
 # for one release only; a server where the change failed earlier gets it here too.
@@ -177,6 +185,13 @@ echo ""
 echo "============================================================="
 echo ""
 echo ""
+
+# The one-time upgrades this update applied, and any that did not finish (nothing when none ran)
+if [[ -s "${UPGRADE_SUMMARY}" ]]; then
+    cat "${UPGRADE_SUMMARY}"
+    echo ""
+    echo ""
+fi
 
 
 # --------------------------------------------------------

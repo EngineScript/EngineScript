@@ -175,6 +175,8 @@ Want to support EngineScript? [Sponsor this project](https://github.com/sponsors
 
 ### Automatic Updates
 
+An EngineScript update also brings a server installed by an earlier version up to the current setup, with one-time upgrades such as a new Nginx security rule. The end of the update's output lists the ones it applied, and any that did not finish, which the next update tries again. When the daily update below applies some, you get a note listing them if you have set a Pushbullet token.
+
 With `ENGINESCRIPT_AUTO_UPDATE=1`, a daily job updates EngineScript. The option below it in `es.config` also installs new Nginx releases after EngineScript has tested them. Nginx is compiled on the server, so apt cannot update it. The option is on by default, and `0` switches it off:
 
 |Option|What it updates|
