@@ -953,14 +953,34 @@ function key_exchange_counts() {
     ' | LC_ALL=C sort -k1,1nr -k2,2
 }
 
+# Print the path of the OpenSSL command-line client that the running Nginx was built with
+# (/usr/src/openssl-<version>/.openssl/bin/openssl, the version from "nginx -V"). After an
+# EngineScript update, OPENSSL_VER can name a newer release that is not built until the next
+# Nginx update, so OPENSSL_VER's client is only the fallback. ES_OPENSSL_CLIENT overrides the
+# result; ES_OPENSSL_SRC (default /usr/src) is for tests.
+# Usage: nginx_openssl_client
+function nginx_openssl_client() {
+    local src="${ES_OPENSSL_SRC:-/usr/src}" built
+    if [[ -n "${ES_OPENSSL_CLIENT:-}" ]]; then
+        echo "${ES_OPENSSL_CLIENT}"
+        return 0
+    fi
+    built="$(nginx -V 2>&1 | sed -n 's/.*built with OpenSSL \([0-9][0-9.]*\).*/\1/p' | head -n 1)"
+    if [[ -n "${built}" && -x "${src}/openssl-${built}/.openssl/bin/openssl" ]]; then
+        echo "${src}/openssl-${built}/.openssl/bin/openssl"
+    else
+        echo "${src}/openssl-${OPENSSL_VER:-}/.openssl/bin/openssl"
+    fi
+}
+
 # Print the key exchange this server negotiates with a client that offers <groups> over TLS 1.3
 # (an OpenSSL -groups list; the first group gets the key share), or "failed". Uses the OpenSSL
-# client the Nginx build compiled (OPENSSL_VER), since Ubuntu's own is too old on 24.04.
-# ES_OPENSSL_CLIENT overrides the client for tests.
+# client the running Nginx was built with (nginx_openssl_client), since Ubuntu's own is too old
+# on 24.04. ES_OPENSSL_CLIENT overrides the client for tests.
 # Usage: nginx_key_exchange_probe <server name> <groups>
 function nginx_key_exchange_probe() {
     local name="$1" groups="$2" client output
-    client="${ES_OPENSSL_CLIENT:-/usr/src/openssl-${OPENSSL_VER:-}/.openssl/bin/openssl}"
+    client="$(nginx_openssl_client)"
     [[ -x "${client}" ]] || { echo "failed"; return 1; }
     output="$(echo | timeout 10 "${client}" s_client -connect 127.0.0.1:443 -servername "${name}" -tls1_3 -groups "${groups}" 2>&1)"
     if [[ "${output}" =~ Negotiated\ TLS1\.3\ group:\ ([A-Za-z0-9_-]+) ]]; then

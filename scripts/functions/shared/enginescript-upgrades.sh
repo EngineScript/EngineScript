@@ -526,6 +526,83 @@ function migrate_nginx_pq_preference() {
 
 
 # ----------------------------------------------------------------
+# Nginx: P-384 is preferred over X25519, and P-256 is no longer accepted (security)
+#
+# The NSA's advisory of 2026-12-02 flags elliptic curves other than P-384 and P-521, Chrome asks
+# servers to move off P-256, and Firefox now prefers P-384 when it cannot use the hybrid
+# post-quantum exchange. "X25519MLKEM768/X25519:P-256:P-384" becomes "X25519MLKEM768/P-384/X25519"
+# in sslshared.conf and the default server (admin.localhost.conf): each "/" starts a lower
+# preference, so a client gets the hybrid exchange, then P-384, and X25519 only when it supports
+# nothing better. X25519 stays as the fallback: Cloudflare offers an origin only the group it found
+# there, so a domain last served by an older server can be offered only X25519 for a while. The
+# comment above sslshared.conf's line is rewritten when it is EngineScript's.
+#
+# When a key exchange line is not EngineScript's own, or Nginx's test fails, every file stays as
+# it was and the upgrade fails, so it runs again on the next update; the next Nginx update writes
+# EngineScript's files (nginx-misc.sh), and the upgrade then finds the change in place.
+function migrate_nginx_key_exchange_p384() {
+    local root="${ES_NGINX_ROOT:-/etc/nginx}" file
+    local shared="${root}/ssl/sslshared.conf" default_server="${root}/admin/admin.localhost.conf"
+    local old='X25519MLKEM768/X25519:P-256:P-384' new='X25519MLKEM768/P-384/X25519'
+    local -a changed=()
+
+    [[ -f "${shared}" && -f "${default_server}" ]] || return 0
+    for file in "${shared}" "${default_server}"; do
+        if grep -qE "^[[:space:]]*ssl_ecdh_curve ${new};$" "${file}"; then
+            continue
+        fi
+        if [[ "$(grep -cE "^[[:space:]]*ssl_ecdh_curve ${old};$" "${file}")" != "1" ]]; then
+            echo "Error: the ssl_ecdh_curve line in ${file} is not EngineScript's own, so no file was changed. Set \"ssl_ecdh_curve ${new};\" in sslshared.conf and admin.localhost.conf, or run Update Nginx, which writes EngineScript's files." >&2
+            return 1
+        fi
+        changed+=("${file}")
+    done
+    [[ "${#changed[@]}" -gt 0 ]] || return 0
+
+    echo "Nginx: preferring P-384 over X25519, without P-256, after post-quantum X25519MLKEM768..."
+    for file in "${changed[@]}"; do
+        cp -p "${file}" "${file}.pre-p384" || return 1
+    done
+    for file in "${changed[@]}"; do
+        # Written into each file itself, which keeps its owner and mode
+        awk -v old="${old}" -v new="${new}" '
+            $0 == "# X25519MLKEM768 is a hybrid post-quantum key exchange (OpenSSL 3.5 or newer). The \"/\" makes it" {
+                print "# X25519MLKEM768 is a hybrid post-quantum key exchange (OpenSSL 3.5 or newer). Each \"/\" starts a"
+                print "# lower preference: in TLS 1.3, OpenSSL takes the first group the client supports, and asks for"
+                print "# its key share when the client sent another one (one extra round trip). A client gets"
+                print "# X25519MLKEM768 if it can, then P-384, the classical curve the NSA'"'"'s advisory of 2026-12-02 keeps,"
+                print "# and X25519 only when it supports nothing better. X25519 stays as the fallback: Cloudflare offers"
+                print "# an origin only the group it found there, so a domain last served by an older server can be"
+                print "# offered only X25519 until Cloudflare checks again. P-256 is not accepted. Admin.localhost.conf,"
+                print "# the default server, has the same line: Nginx takes this list from the default server."
+                next
+            }
+            $0 == "# a group of its own that OpenSSL prefers over the classical ones, so a client that sends an X25519" { next }
+            $0 == "# or P-256 key share first but also offers X25519MLKEM768 is asked for that instead (one extra" { next }
+            $0 == "# round trip). Cloudflare and current browsers send it first. Admin.localhost.conf, the default" { next }
+            $0 == "# server, has the same line: Nginx takes this list from the default server." { next }
+            $0 ~ "^[[:space:]]*ssl_ecdh_curve " && index($0, old ";") { sub(old, new) }
+            { print }
+        ' "${file}.pre-p384" > "${file}"
+    done
+
+    if ! nginx -t > /dev/null 2>&1; then
+        for file in "${changed[@]}"; do
+            mv -f "${file}.pre-p384" "${file}"
+        done
+        echo "Error: nginx -t failed, so the Nginx files were put back. The next EngineScript update tries again." >&2
+        return 1
+    fi
+    for file in "${changed[@]}"; do
+        rm -f "${file}.pre-p384"
+    done
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}
+
+
+# ----------------------------------------------------------------
 # Nginx: hidden files (.env, .git/) are refused
 #
 # Until 2026-12-03 Nginx served hidden files from a site's folder to anyone who asked. This adds

@@ -2,7 +2,8 @@
 #----------------------------------------------------------------------------------
 # EngineScript CI Test: Key Exchange
 #----------------------------------------------------------------------------------
-# The default server and sslshared.conf prefer the same post-quantum key exchange list, the
+# The default server and sslshared.conf prefer the same post-quantum key exchange list, with
+# P-384 preferred over X25519 (the fallback) and no P-256, the
 # "main" log format records the key exchange, and es.debug's two helpers read it right:
 # key_exchange_counts counts only Cloudflare's requests (CF-Ray) in the current log format, and
 # nginx_key_exchange_probe reports the group OpenSSL's client negotiated.
@@ -32,8 +33,8 @@ NGINX_CONF="${REPO_ROOT}/config/etc/nginx"
 curve_line() { grep -hE '^[[:space:]]*ssl_ecdh_curve ' "$1" | sed 's/^[[:space:]]*//'; }
 
 echo "The configuration"
-check "sslshared.conf prefers X25519MLKEM768 in a group of its own, over the same classical groups" \
-  "$(curve_line "${NGINX_CONF}/ssl/sslshared.conf")" "ssl_ecdh_curve X25519MLKEM768/X25519:P-256:P-384;"
+check "sslshared.conf prefers X25519MLKEM768, then P-384, then X25519 as the fallback, and has no P-256" \
+  "$(curve_line "${NGINX_CONF}/ssl/sslshared.conf")" "ssl_ecdh_curve X25519MLKEM768/P-384/X25519;"
 check "the default server has the same line (Nginx takes the list from it)" \
   "$(curve_line "${NGINX_CONF}/admin/admin.localhost.conf")" "$(curve_line "${NGINX_CONF}/ssl/sslshared.conf")"
 check "no other Nginx file sets a key exchange list" \
@@ -60,6 +61,30 @@ check "requests without CF-Ray, lines from before the field was logged, and plai
 check "several logs are added up, and a missing one is skipped" \
   "$(key_exchange_counts "${WORK}/admin.example.com-nginx-access.log" "${WORK}/admin.example.com-nginx-access.log" "${WORK}/missing.log" | head -n 1)" "4 X25519MLKEM768"
 check "an empty log gives nothing" "$(: > "${WORK}/empty.log"; key_exchange_counts "${WORK}/empty.log")" ""
+
+echo "nginx_openssl_client"
+# A stand-in nginx that reports the OpenSSL it was built with (on stderr, as nginx -V does), and
+# OpenSSL builds in a stand-in /usr/src. OPENSSL_VER names a newer release that is not built yet.
+nginx() { printf '%s\n' "nginx version: nginx/1.31.10" "built with OpenSSL 4.1.0 7 Oct 2026" "TLS SNI support enabled" >&2; }
+export ES_OPENSSL_SRC="${WORK}/src"
+for version in 4.1.0 4.1.1; do
+  mkdir -p "${ES_OPENSSL_SRC}/openssl-${version}/.openssl/bin"
+  printf '#!/bin/sh\n' > "${ES_OPENSSL_SRC}/openssl-${version}/.openssl/bin/openssl"
+  chmod +x "${ES_OPENSSL_SRC}/openssl-${version}/.openssl/bin/openssl"
+done
+# shellcheck disable=SC2034  # read by nginx_openssl_client
+OPENSSL_VER="4.1.1"
+check "the OpenSSL Nginx was built with, not a newer OPENSSL_VER" \
+  "$(nginx_openssl_client)" "${ES_OPENSSL_SRC}/openssl-4.1.0/.openssl/bin/openssl"
+check "ES_OPENSSL_CLIENT overrides it" "$(ES_OPENSSL_CLIENT="${WORK}/other" nginx_openssl_client)" "${WORK}/other"
+rm -rf "${ES_OPENSSL_SRC}/openssl-4.1.0"
+check "OPENSSL_VER's when Nginx's build folder is gone" \
+  "$(nginx_openssl_client)" "${ES_OPENSSL_SRC}/openssl-4.1.1/.openssl/bin/openssl"
+nginx() { echo "nginx: not found" >&2; return 127; }
+check "OPENSSL_VER's when nginx -V names no OpenSSL" \
+  "$(nginx_openssl_client)" "${ES_OPENSSL_SRC}/openssl-4.1.1/.openssl/bin/openssl"
+unset -f nginx
+unset ES_OPENSSL_SRC
 
 echo "nginx_key_exchange_probe"
 # A stand-in OpenSSL client that prints what the real one prints for each case

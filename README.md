@@ -21,6 +21,10 @@ EngineScript automates the process of building a high-performance LEMP server. W
 
 EngineScript Release Stage: **Beta**
 
+### Post-Quantum Ready
+
+Every site's HTTPS connections use hybrid post-quantum key exchange (X25519MLKEM768, which pairs NIST's ML-KEM with X25519) by default. A connection that cannot use it gets P-384, or X25519 when it supports nothing better; P-256 is no longer accepted. `es.debug` shows the key exchange in use.
+
 ## Minimum Requirements
 
 Run EngineScript as the root user on a fresh VPS. Setup removes existing Apache, Nginx, PHP, and MySQL installations. Existing services **will** break if you run this script on a VPS that already has software configured.
@@ -37,6 +41,7 @@ Run EngineScript as the root user on a fresh VPS. Setup removes existing Apache,
 ## Current Notices
 
 - **ACTION** (2026-12-01): PHP and MariaDB patch releases, including security fixes, are no longer installed automatically. Install them regularly with `es.menu` > Update Software > Update Ubuntu Software, or with `apt update` and `apt upgrade`.
+- **WARNING** (2026-12-08): Your server no longer accepts P-256 for key exchange, and prefers P-384 after hybrid post-quantum X25519MLKEM768, following the NSA's advice of 2026-12-02. If `ENGINESCRIPT_AUTO_UPDATE` is off, run `es.update`. `es.debug` shows the key exchange in use. See Post-Quantum Ready.
 
 ----------
 
