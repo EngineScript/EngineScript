@@ -100,11 +100,14 @@ Your server only accepts connections that present Cloudflare's client certificat
 - **Where the keys are:**
   - The CA key stays on the server, readable by root only, in `/etc/enginescript/origin-pull/<domain>/`. The daily configuration backup includes it.
   - The client key is deleted once Cloudflare has it.
+- **What the menu shows:** where the site stands (shared certificate, its own, or switching back), a check of the site through Cloudflare, and what happens next. Every switch ends with a line that says whether it worked.
 - **Switching back:** from the same menu.
-  - EngineScript deletes the certificate from the zone. Once Cloudflare has finished deleting it, EngineScript switches Authenticated Origin Pulls off and on, so Cloudflare presents its shared certificate again. Without that, Cloudflare would present no certificate at all.
+  - EngineScript deletes the certificate from the zone. Once Cloudflare has finished deleting it, EngineScript switches Authenticated Origin Pulls off and on, with the zone's own Authenticated Origin Pulls setting left on, so Cloudflare presents its shared certificate again. Without that, Cloudflare would present no certificate at all.
   - Until Cloudflare has switched back, usually one to two minutes, the site refuses Cloudflare's requests (HTTP 400). EngineScript checks the site through Cloudflare and switches again if it is still refused.
+  - After that, a background check requests the site through Cloudflare every minute for 30 minutes and switches Authenticated Origin Pulls off and on again if the site is refused. It logs each check to `/var/log/EngineScript/origin-pull-<domain>.log`.
   - If Cloudflare still has not switched back after about ten minutes, EngineScript uploads the site's own certificate again, so the site answers. You can try switching back later.
-  - The site accepts both certificates until the next daily maintenance at least 24 hours later, then only the shared one.
+  - The site accepts both certificates until the next daily maintenance at least 24 hours later. That maintenance checks the site through Cloudflare first; if it is refused, it switches Cloudflare back again and waits another day before accepting only the shared certificate.
+- **If the site is refused later:** the menu's check shows it, and the menu offers to switch Authenticated Origin Pulls off and on again. This also works for a site on the shared certificate.
 - **Requirements:** free on every Cloudflare plan. Nginx must be built with OpenSSL 3.5 or later, as current EngineScript builds are.
 
 ### Manual Cloudflare Settings

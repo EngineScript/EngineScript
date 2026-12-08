@@ -111,29 +111,60 @@ manage_staging_copy() {
 # Switch a site's Cloudflare origin certificate between Cloudflare's shared one and the site's own
 # ML-DSA-44 certificate (enginescript-origin-pull.sh)
 manage_origin_certificate() {
-  local site="$1"
+  local site="$1" phase
+  phase="$(origin_pull_get "${site}" PHASE)"
   echo ""
-  echo "${site}: $(origin_pull_status "${site}")"
+  echo "${site}: Cloudflare origin certificate"
+  echo "Checking the site through Cloudflare..."
+  origin_pull_report "${site}"
   echo ""
-  if [[ -z "$(origin_pull_get "${site}" PHASE)" ]]; then
-    echo "Cloudflare proves to this server that a request comes from Cloudflare with a client"
-    echo "certificate. By default it is one Cloudflare shares with all its customers, so any Cloudflare"
-    echo "account can present it. With the site's own certificate, only ${site}'s Cloudflare zone can"
-    echo "reach it, and the certificate is post-quantum (ML-DSA-44). Free on every Cloudflare plan."
-    echo ""
-    echo "This uploads a client certificate to the ${site} zone. Nginx accepts both certificates until"
-    echo "the daily maintenance, at least 24 hours later, makes it accept only the site's own."
-    if prompt_yes_no "Switch ${site} to its own certificate?" "n"; then
-      origin_pull_enable "${site}"
-    fi
-  elif [[ "$(origin_pull_get "${site}" PHASE)" != "disabling" ]]; then
-    echo "Switching back deletes the site's certificate from its Cloudflare zone. Nginx accepts both"
-    echo "certificates until the daily maintenance, at least 24 hours later, makes it accept only"
-    echo "Cloudflare's shared one again."
-    if prompt_yes_no "Switch ${site} back to Cloudflare's shared certificate?" "n"; then
-      origin_pull_disable "${site}"
-    fi
-  fi
+  case "${phase}" in
+    "")
+      if [[ "${ORIGIN_PULL_REFUSED:-0}" == "1" ]]; then
+        echo "Cloudflare presents no client certificate the site accepts, so every request through"
+        echo "Cloudflare is refused. Switching Authenticated Origin Pulls off and on usually brings"
+        echo "Cloudflare's shared certificate back within seconds."
+        if prompt_yes_no "Switch Authenticated Origin Pulls off and on for ${site}?" "y"; then
+          echo ""
+          origin_pull_retry_shared "${site}"
+        fi
+        return
+      fi
+      echo "Cloudflare proves to this server that a request comes from Cloudflare with a client"
+      echo "certificate. By default it is one Cloudflare shares with all its customers, so any Cloudflare"
+      echo "account can present it. With the site's own certificate, only ${site}'s Cloudflare zone can"
+      echo "reach it, and the certificate is post-quantum (ML-DSA-44). Free on every Cloudflare plan."
+      echo ""
+      echo "This uploads a client certificate to the ${site} zone. Nginx accepts both certificates until"
+      echo "the daily maintenance, at least 24 hours later, makes it accept only the site's own."
+      if prompt_yes_no "Switch ${site} to its own certificate?" "n"; then
+        echo ""
+        origin_pull_enable "${site}"
+      fi
+      ;;
+    transition | enforced)
+      echo "Switching back deletes the site's certificate from its Cloudflare zone and switches"
+      echo "Authenticated Origin Pulls off and on, so Cloudflare presents its shared certificate again."
+      echo "The site refuses Cloudflare's requests (HTTP 400) for a minute or two meanwhile. A background"
+      echo "check then watches the site for 30 minutes and switches again if it is refused."
+      if prompt_yes_no "Switch ${site} back to Cloudflare's shared certificate?" "n"; then
+        echo ""
+        origin_pull_disable "${site}"
+      fi
+      ;;
+    disabling)
+      if [[ "${ORIGIN_PULL_REFUSED:-0}" == "1" ]]; then
+        echo "Cloudflare presents no client certificate the site accepts. Switching Authenticated Origin"
+        echo "Pulls off and on again usually brings Cloudflare's shared certificate back within seconds."
+        if prompt_yes_no "Switch Authenticated Origin Pulls off and on again for ${site}?" "y"; then
+          echo ""
+          origin_pull_retry_shared "${site}"
+        fi
+      else
+        echo "Nothing to do now: the switch back finishes on its own at the daily maintenance."
+      fi
+      ;;
+  esac
 }
 
 # Main Menu
