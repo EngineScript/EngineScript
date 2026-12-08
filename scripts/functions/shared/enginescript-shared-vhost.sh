@@ -501,15 +501,9 @@ configure_cloudflare_settings() {
       # Cloudflare turns it on by default.
       cf_apply "${ZONE_ID}" "Email Address Obfuscation: off" PATCH "/settings/email_obfuscation" '{"value":"off"}'
 
-      # Origin Server Section: Authenticated Origin Pulls (per zone). Not after an old origin
-      # certificate was removed above: with zone-level AOP on and no certificate of the zone's own
-      # left, Cloudflare presents no client certificate at all; the account-wide setting, switched
-      # off and on again by origin_pull_reset_zone, presents the shared one
-      if [[ "${ORIGIN_PULL_ZONE_RESET:-0}" == "1" ]]; then
-        echo "  ✓ Authenticated Origin Pulls (zone): left off; the account-wide setting presents Cloudflare's shared certificate"
-      else
-        cf_apply "${ZONE_ID}" "Authenticated Origin Pulls (zone): on" PUT "/origin_tls_client_auth/settings" '{"enabled": true}' && CF_AOP_ON=1
-      fi
+      # Origin Server Section: Authenticated Origin Pulls (per zone). Stays on in every case: with
+      # it off, Cloudflare stops presenting its shared certificate after a while
+      cf_apply "${ZONE_ID}" "Authenticated Origin Pulls (zone): on" PUT "/origin_tls_client_auth/settings" '{"enabled": true}' && CF_AOP_ON=1
         
       # Origin Server Section: Authenticated Origin Pulls
       cf_apply "${ZONE_ID}" "Authenticated Origin Pulls (setting): on" PATCH "/settings/tls_client_auth" '{"value":"on"}' && CF_AOP_ON=1

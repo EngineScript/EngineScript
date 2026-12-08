@@ -263,6 +263,10 @@ chmod +x /etc/update-motd.d/99-enginescript
 chown root:root /etc/update-motd.d/99-enginescript
 dos2unix /etc/update-motd.d/99-enginescript
 
+# Shell prompt: systemd's terminal context codes off (Ubuntu 26.04; many SSH clients print them
+# as text before every prompt)
+disable_systemd_osc_context || echo "Warning: systemd's terminal context codes could not be turned off; the prompt still works."
+
 # Show the new MOTD (a broken MOTD script shows its error here)
 run-parts /etc/update-motd.d
 

@@ -74,11 +74,16 @@ check "a longer name does not count" "$(upgrade_is_done es_test_upgrade_v2 && ec
 check "a shorter name does not count" "$(upgrade_is_done es_test && echo recorded || echo missing)" "missing"
 
 echo "normal-auto-upgrade.sh"
-mapfile -t upgrades < <(sed -n '/^ONE_TIME_UPGRADES=(/,/^)/p' "${REPO_ROOT}/scripts/functions/auto-upgrade/normal-auto-upgrade.sh" \
-  | sed -e '1d' -e '$d' -e '/^[[:space:]]*#/d' -e 's/[[:space:]]//g' -e '/^$/d')
-check "lists one-time upgrades" "$([[ "${#upgrades[@]}" -gt 0 ]] && echo yes || echo no)" "yes"
-for upgrade in "${upgrades[@]}"; do
+# The list as Bash reads it: entries of "<function>|<description>"
+ONE_TIME_UPGRADES=()
+eval "$(sed -n '/^ONE_TIME_UPGRADES=(/,/^)/p' "${REPO_ROOT}/scripts/functions/auto-upgrade/normal-auto-upgrade.sh")"
+check "lists one-time upgrades" "$([[ "${#ONE_TIME_UPGRADES[@]}" -gt 0 ]] && echo yes || echo no)" "yes"
+upgrades=()
+for upgrade_entry in "${ONE_TIME_UPGRADES[@]}"; do
+  upgrade="${upgrade_entry%%|*}"
+  upgrades+=("${upgrade}")
   check "${upgrade} is a function" "$(declare -F "${upgrade}" > /dev/null && echo yes || echo no)" "yes"
+  check "${upgrade} has a description" "$([[ "${upgrade_entry}" == *"|"*[![:space:]]* ]] && echo yes || echo no)" "yes"
 done
 check "no upgrade is listed twice" "$(printf '%s\n' "${upgrades[@]}" | sort | uniq -d | wc -l | tr -d ' ')" "0"
 
@@ -871,6 +876,41 @@ rm -f "${OPT_FILE}"
 run_options_upgrade
 check "a server without the options file is fine" "${RUN}" "0"
 
+echo "migrate_systemd_osc_context_off"
+OSC_ETC="${WORK}/osc-etc"
+OSC_LINK="${OSC_ETC}/profile.d/80-systemd-osc-context.sh"
+OSC_OVERRIDE="${OSC_ETC}/tmpfiles.d/20-systemd-osc-context.conf"
+run_osc_upgrade() {
+  RUN=0
+  ES_ETC_DIR="${OSC_ETC}" migrate_systemd_osc_context_off > "${WORK}/osc.out" 2>&1 || RUN=$?
+}
+# Ubuntu 26.04: systemd-tmpfiles links its script into /etc/profile.d
+mkdir -p "${OSC_ETC}/profile.d"
+ln -s /usr/share/systemd/profile.d/80-systemd-osc-context.sh "${OSC_LINK}"
+run_osc_upgrade
+check "systemd's link goes, and a /dev/null override keeps systemd-tmpfiles from linking it again" \
+  "${RUN}:$([[ -e "${OSC_LINK}" || -h "${OSC_LINK}" ]] && echo left):$(readlink "${OSC_OVERRIDE}")" "0::/dev/null"
+check "it says so" "$(grep -c "systemd's terminal context codes turned off" "${WORK}/osc.out")" "1"
+run_osc_upgrade
+check "running it again changes nothing and says nothing" "${RUN}:$(readlink "${OSC_OVERRIDE}"):$(wc -c < "${WORK}/osc.out" | tr -d ' ')" "0:/dev/null:0"
+# The owner turned the codes back on: the override gone, the link back
+rm -f "${OSC_OVERRIDE}"
+echo "# the owner's own tmpfiles line" > "${OSC_OVERRIDE}"
+ln -s /usr/share/systemd/profile.d/80-systemd-osc-context.sh "${OSC_LINK}"
+run_osc_upgrade
+check "an override file of the owner's own is kept" "${RUN}:$(cat "${OSC_OVERRIDE}")" "0:# the owner's own tmpfiles line"
+rm -rf "${OSC_ETC}"
+mkdir -p "${OSC_ETC}/profile.d"
+echo "# a script of the owner's own" > "${OSC_LINK}"
+run_osc_upgrade
+check "a file of the same name that is not systemd's link is kept, and nothing is added" \
+  "${RUN}:$(cat "${OSC_LINK}"):$([[ -e "${OSC_OVERRIDE}" || -h "${OSC_OVERRIDE}" ]] && echo added)" "0:# a script of the owner's own:"
+rm -rf "${OSC_ETC}"
+mkdir -p "${OSC_ETC}"
+run_osc_upgrade
+check "Ubuntu 24.04 (no link): nothing changes" "${RUN}:$(find "${OSC_ETC}" -mindepth 1 | wc -l | tr -d ' ')" "0:0"
+check "new installs turn the codes off in setup.sh" "$(grep -c '^disable_systemd_osc_context ' "${REPO_ROOT}/setup.sh")" "1"
+
 echo "migrate_nginx_redirects_uncached"
 REDIRECT_DIR="${WORK}/redirects"
 REDIRECT_CONF="${REDIRECT_DIR}/nginx.conf"
@@ -1332,18 +1372,26 @@ unset ES_MYSQL_CREDENTIALS_DIR
 
 echo "ensure_php_soap"
 # PHP 8.4 and 8.5 installed; SOAP_HAVE lists the versions that already have php-soap,
-# SOAP_FAIL the one whose install fails. Prints the exit status, apt-get and systemctl calls.
+# SOAP_FAIL the one whose install fails, and SOAP_UPDATE_FAIL=1 makes refreshing apt's lists
+# fail. Prints the exit status, the list refreshes, and the apt-get and systemctl calls.
 run_soap_upgrade() {
   local status=0
   rm -f "${WORK}/soap-calls"
-  SOAP_HAVE="$1" SOAP_FAIL="$2" ensure_php_soap > /dev/null 2>&1 || status=$?
+  SOAP_HAVE="$1" SOAP_FAIL="$2" SOAP_UPDATE_FAIL="${3:-}" ensure_php_soap > /dev/null 2>&1 || status=$?
   echo "${status}:$(tr '\n' ';' 2> /dev/null < "${WORK}/soap-calls")"
+}
+apt_update_with_retry() {
+  echo "apt lists refreshed" >> "${WORK}/soap-calls"
+  [[ "${SOAP_UPDATE_FAIL:-}" != "1" ]]
 }
 get_installed_php_versions() { printf '%s\n' 8.4 8.5; }
 dpkg-query() {
   local pkg="${*: -1}" ver
-  for ver in ${SOAP_HAVE}; do
+  for ver in ${SOAP_HAVE:-}; do
     [[ "${pkg}" == "php${ver}-soap" ]] && echo "install ok installed" && return 0
+  done
+  for ver in ${IGBINARY_HAVE:-}; do
+    [[ "${pkg}" == "php${ver}-igbinary" ]] && echo "install ok installed" && return 0
   done
   return 1
 }
@@ -1360,17 +1408,29 @@ systemctl() {
   [[ "${action}" == "is-active" ]] && return 0
   echo "systemctl $*" >> "${WORK}/soap-calls"
 }
-check "SOAP is installed where it is missing, and that version's PHP-FPM reloaded" "$(run_soap_upgrade "8.4" "")" \
-  "0:apt-get php8.5-soap;systemctl reload php8.5-fpm;"
-check "versions that have SOAP are left alone" "$(run_soap_upgrade "8.4 8.5" "")" "0:"
-check "a failed install is reported, so the next update tries again" "$(run_soap_upgrade "" "8.4")" \
-  "1:apt-get php8.4-soap;apt-get php8.5-soap;systemctl reload php8.5-fpm;"
+check "SOAP is installed where it is missing, from refreshed lists, and that version's PHP-FPM reloaded" "$(run_soap_upgrade "8.4" "")" \
+  "0:apt lists refreshed;apt-get php8.5-soap;systemctl reload php8.5-fpm;"
+check "versions that have SOAP are left alone, and the lists are not refreshed" "$(run_soap_upgrade "8.4 8.5" "")" "0:"
+check "a failed install is reported, so the next update tries again; the lists are refreshed once" "$(run_soap_upgrade "" "8.4")" \
+  "1:apt lists refreshed;apt-get php8.4-soap;apt-get php8.5-soap;systemctl reload php8.5-fpm;"
+check "lists that cannot be refreshed: nothing is installed, and the next update tries again" "$(run_soap_upgrade "" "" 1)" \
+  "1:apt lists refreshed;"
 echo "ensure_php_igbinary"
-rm -f "${WORK}/soap-calls"
-SOAP_HAVE="" SOAP_FAIL="" ensure_php_igbinary > /dev/null 2>&1
-check "igbinary is installed the same way" "$(tr '\n' ';' < "${WORK}/soap-calls")" \
-  "apt-get php8.4-igbinary;systemctl reload php8.4-fpm;apt-get php8.5-igbinary;systemctl reload php8.5-fpm;"
-unset -f get_installed_php_versions dpkg-query apt-get systemctl run_soap_upgrade
+# The same stand-ins: IGBINARY_HAVE lists the versions that already have php-igbinary
+run_igbinary_upgrade() {
+  local status=0
+  rm -f "${WORK}/soap-calls"
+  SOAP_HAVE="" SOAP_FAIL="" IGBINARY_HAVE="$1" SOAP_UPDATE_FAIL="${2:-}" ensure_php_igbinary > /dev/null 2>&1 || status=$?
+  echo "${status}:$(tr '\n' ';' 2> /dev/null < "${WORK}/soap-calls")"
+}
+apt-mark() { echo "apt-mark $*" >> "${WORK}/soap-calls"; }
+check "igbinary is installed the same way, from lists refreshed once" "$(run_igbinary_upgrade "")" \
+  "0:apt lists refreshed;apt-get php8.4-igbinary;systemctl reload php8.4-fpm;apt-get php8.5-igbinary;systemctl reload php8.5-fpm;"
+check "installed copies are only marked as installed by hand, and the lists are not refreshed" "$(run_igbinary_upgrade "8.4 8.5")" \
+  "0:apt-mark manual php8.4-igbinary;apt-mark manual php8.5-igbinary;"
+check "lists that cannot be refreshed: nothing is installed, and the next update tries again" "$(run_igbinary_upgrade "8.4" 1)" \
+  "1:apt-mark manual php8.4-igbinary;apt lists refreshed;"
+unset -f get_installed_php_versions dpkg-query apt-get apt-mark systemctl run_soap_upgrade run_igbinary_upgrade apt_update_with_retry
 
 echo "migrate_php_fpm_oom_policy"
 # PHP 8.5 has EngineScript's override as earlier versions wrote it; PHP 8.4's folder holds only
@@ -1425,6 +1485,71 @@ forget_upgrade_done es_test_forget
 check "the upgrade's record is removed, and only that one" "$(upgrade_is_done es_test_forget && echo kept || echo removed):$(upgrade_is_done es_test_forget_keep && echo kept || echo removed)" "removed:kept"
 forget_upgrade_done es_test_forget_missing
 check "forgetting an upgrade that has no record succeeds" "$?" "0"
+
+echo "run_upgrades and the update's summary"
+export ENGINESCRIPT_UPGRADES_FAILED_FILE="${WORK}/var/lib/enginescript/upgrades-failed.conf"
+ES_STEP_ERROR_LOG="${WORK}/step-errors.log"
+# The errors each upgrade left, collected rather than appended to the server's log
+print_last_errors() {
+  if [[ -s "${ES_STEP_ERROR_LOG}" ]]; then
+    cat "${ES_STEP_ERROR_LOG}" >> "${WORK}/upgrade-errors.log"
+  fi
+  : > "${ES_STEP_ERROR_LOG}"
+}
+NOTES=0
+NOTE_TEXT=""
+notify_admin() { NOTES=$((NOTES + 1)); NOTE_TEXT="$2"; }
+RUNS=0
+es_test_new_upgrade() { RUNS=$((RUNS + 1)); echo "Doing the new upgrade..."; }
+es_test_broken_upgrade() { echo "it broke" >&2; return 1; }
+ENTRIES=("es_test_upgrade|An upgrade that ran before" "es_test_new_upgrade|A new upgrade" "es_test_broken_upgrade|A broken upgrade")
+run_upgrades "${ENTRIES[@]}" > "${WORK}/run.out"
+check "an upgrade that ran before is skipped" "${RUNS}:$(grep -c 'An upgrade that ran before' <(print_upgrade_summary))" "1:0"
+check "the new upgrade is applied" "${UPGRADES_APPLIED[*]}" "es_test_new_upgrade|A new upgrade"
+check "the broken upgrade failed" "${UPGRADES_FAILED[*]}" "es_test_broken_upgrade|A broken upgrade"
+check "the upgrades still print as they run" "$(cat "${WORK}/run.out")" "Doing the new upgrade..."
+check "the broken upgrade's error is kept" "$(grep -c 'it broke' "${WORK}/upgrade-errors.log")" "1"
+check "the summary lists both, by description" "$(print_upgrade_summary)" "One-time upgrades applied in this update:
+  - A new upgrade
+
+WARNING: These one-time upgrades did not finish. Each runs again on the next EngineScript update.
+  - A broken upgrade (es_test_broken_upgrade)
+Their errors are in /var/log/EngineScript/install-error-log.log."
+notify_upgrade_results 0
+check "a manual update sends a note for the failure only" "${NOTES}:$(grep -c 'es_test_broken_upgrade' <<< "${NOTE_TEXT}")" "1:1"
+check "the failure is remembered" "$(cat "${ENGINESCRIPT_UPGRADES_FAILED_FILE}")" "es_test_broken_upgrade"
+
+echo "The next update"
+run_upgrades "${ENTRIES[@]}" > /dev/null
+check "only the broken upgrade runs again" "${RUNS}:${#UPGRADES_APPLIED[@]}:${#UPGRADES_FAILED[@]}" "1:0:1"
+check "the summary lists only the failure" "$(print_upgrade_summary | head -n 1)" "WARNING: These one-time upgrades did not finish. Each runs again on the next EngineScript update."
+notify_upgrade_results 1
+check "the same failure sends no second note" "${NOTES}" "1"
+
+echo "A scheduled update that applies upgrades"
+es_test_scheduled_upgrade() { :; }
+es_test_broken_upgrade() { :; }
+run_upgrades "${ENTRIES[@]}" "es_test_scheduled_upgrade|A scheduled upgrade" > /dev/null
+notify_upgrade_results 1
+check "the admin gets a note listing them" "${NOTES}:${NOTE_TEXT}" "2:EngineScript's daily update applied these one-time upgrades:
+- A broken upgrade
+- A scheduled upgrade"
+check "the failure record is gone once nothing fails" "$([[ -e "${ENGINESCRIPT_UPGRADES_FAILED_FILE}" ]] && echo kept || echo removed)" "removed"
+check "the summary has no warning" "$(print_upgrade_summary | grep -c 'WARNING')" "0"
+
+echo "A manual update that applies upgrades"
+es_test_manual_upgrade() { :; }
+run_upgrades "es_test_manual_upgrade|A manual upgrade" > /dev/null
+notify_upgrade_results 0
+check "no note: the admin is watching the update" "${NOTES}:${#UPGRADES_APPLIED[@]}" "2:1"
+
+echo "An update with nothing to do"
+run_upgrades "${ENTRIES[@]}" "es_test_manual_upgrade|A manual upgrade" > /dev/null
+check "the summary is empty" "$(print_upgrade_summary | wc -c | tr -d ' ')" "0"
+notify_upgrade_results 1
+check "no note" "${NOTES}" "2"
+unset -f print_last_errors notify_admin
+unset ENGINESCRIPT_UPGRADES_FAILED_FILE
 
 echo ""
 echo "Passed: ${TESTS_PASSED}, failed: ${TESTS_FAILED}"

@@ -7,8 +7,9 @@
 # License:      GPL v3.0
 #----------------------------------------------------------------------------------
 # One-Time Upgrades
-# The changes servers installed by earlier versions get once (run_once), listed in
-# ONE_TIME_UPGRADES in normal-auto-upgrade.sh, which loads this file after enginescript-common.sh.
+# The changes servers installed by earlier versions get once (run_once), listed with their
+# descriptions in ONE_TIME_UPGRADES in normal-auto-upgrade.sh, which loads this file after
+# enginescript-common.sh.
 #----------------------------------------------------------------------------------
 
 
@@ -56,6 +57,82 @@ function run_once() {
     else
         echo "Error: $1 did not finish; it runs again on the next EngineScript update." >&2
         return 1
+    fi
+}
+
+# Usage: run_upgrades "<function>|<description>"...
+# Run each one-time upgrade that has not run yet (run_once), in order. Sets UPGRADES_APPLIED and
+# UPGRADES_FAILED to the entries that finished and that failed in this run; both are empty when
+# every upgrade had run before.
+function run_upgrades() {
+    local upgrade_entry
+    UPGRADES_APPLIED=()
+    UPGRADES_FAILED=()
+    for upgrade_entry in "$@"; do
+        upgrade_is_done "${upgrade_entry%%|*}" && continue
+        if run_once "${upgrade_entry%%|*}" 2>> "${ES_STEP_ERROR_LOG}"; then
+            UPGRADES_APPLIED+=("${upgrade_entry}")
+        else
+            UPGRADES_FAILED+=("${upgrade_entry}")
+        fi
+        print_last_errors
+    done
+}
+
+# Usage: print_upgrade_summary
+# What run_upgrades did, in the descriptions, for the end of the update. Prints nothing when no
+# upgrade ran. A failed upgrade also shows its function's name, which its error in
+# install-error-log.log names.
+function print_upgrade_summary() {
+    local upgrade_entry
+    if [[ "${#UPGRADES_APPLIED[@]}" -gt 0 ]]; then
+        echo "One-time upgrades applied in this update:"
+        for upgrade_entry in "${UPGRADES_APPLIED[@]}"; do
+            echo "  - ${upgrade_entry#*|}"
+        done
+    fi
+    if [[ "${#UPGRADES_FAILED[@]}" -gt 0 ]]; then
+        if [[ "${#UPGRADES_APPLIED[@]}" -gt 0 ]]; then
+            echo ""
+        fi
+        echo "WARNING: These one-time upgrades did not finish. Each runs again on the next EngineScript update."
+        for upgrade_entry in "${UPGRADES_FAILED[@]}"; do
+            echo "  - ${upgrade_entry#*|} (${upgrade_entry%%|*})"
+        done
+        echo "Their errors are in /var/log/EngineScript/install-error-log.log."
+    fi
+}
+
+# Usage: notify_upgrade_results <scheduled: 1 for the daily maintenance's update>
+# Send the admin a note (notify_admin) about what run_upgrades did:
+# - on a scheduled update, which nobody watches, the upgrades that were applied;
+# - on any update, the upgrades that failed, once: the failed file holds the names already
+#   reported, so a failure that repeats on every update does not send a note every day.
+# ENGINESCRIPT_UPGRADES_FAILED_FILE overrides /var/lib/enginescript/upgrades-failed.conf.
+function notify_upgrade_results() {
+    local scheduled="$1" upgrade_entry message
+    local failed_file="${ENGINESCRIPT_UPGRADES_FAILED_FILE:-/var/lib/enginescript/upgrades-failed.conf}"
+    local failed_names=()
+
+    if [[ "${scheduled}" == "1" && "${#UPGRADES_APPLIED[@]}" -gt 0 ]]; then
+        message="EngineScript's daily update applied these one-time upgrades:"
+        for upgrade_entry in "${UPGRADES_APPLIED[@]}"; do
+            message+=$'\n'"- ${upgrade_entry#*|}"
+        done
+        notify_admin "Server: ${IP_ADDRESS:-}" "${message}" || true
+    fi
+
+    if [[ "${#UPGRADES_FAILED[@]}" -eq 0 ]]; then
+        rm -f "${failed_file}"
+        return 0
+    fi
+    for upgrade_entry in "${UPGRADES_FAILED[@]}"; do
+        failed_names+=("${upgrade_entry%%|*}")
+    done
+    if [[ "$(cat "${failed_file}" 2> /dev/null)" != "${failed_names[*]}" ]]; then
+        notify_admin "Server: ${IP_ADDRESS:-}" "EngineScript could not finish these one-time upgrades: ${failed_names[*]}. The errors are in /var/log/EngineScript/install-error-log.log. Each runs again on the next EngineScript update." || true
+        mkdir -p "$(dirname "${failed_file}")"
+        echo "${failed_names[*]}" > "${failed_file}"
     fi
 }
 
@@ -206,13 +283,22 @@ function remove_site_list_variable_sources() {
 # adds it where it is missing (then PHP-FPM reloads to load the extension). apt can update the
 # rest of PHP with it, so dpkg is told to keep EngineScript's configuration files: a scheduled
 # update has nobody to answer its question.
+#
+# As for SOAP (ensure_php_soap), apt's package lists are refreshed first, once and only when a
+# package is missing: an install from lists older than the PHP repository's latest release asks
+# for a file it no longer serves (404 Not Found). When the lists cannot be refreshed, nothing is
+# installed and the upgrade runs again on the next update.
 function ensure_php_igbinary() {
-    local ver failures=0
+    local ver failures=0 lists_refreshed=0
     while IFS= read -r ver; do
         [[ -n "${ver}" ]] || continue
         if package_is_installed "php${ver}-igbinary"; then
             apt-mark manual "php${ver}-igbinary" > /dev/null
             continue
+        fi
+        if [[ "${lists_refreshed}" -eq 0 ]]; then
+            apt_update_with_retry > /dev/null || return 1
+            lists_refreshed=1
         fi
         echo "Installing php${ver}-igbinary..."
         if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
@@ -812,6 +898,18 @@ function remove_high_security_ssl_option() {
 
 
 # ----------------------------------------------------------------
+# Shell prompt: systemd's terminal context codes off
+#
+# Ubuntu 26.04's systemd marks every shell prompt with terminal codes (OSC 3008) that many SSH
+# clients print as text. New installs turn them off in setup.sh; this does the same once on
+# servers installed before (disable_systemd_osc_context, which changes nothing on Ubuntu 24.04).
+# It runs once only, so a server owner who turns the codes back on keeps them.
+function migrate_systemd_osc_context_off() {
+    disable_systemd_osc_context
+}
+
+
+# ----------------------------------------------------------------
 # Nginx: no redirect is cached
 #
 # nginx.conf kept 301 and 302 redirects out of the FastCGI cache, but 303, 307, and 308 fell
@@ -945,11 +1043,20 @@ PHP
 # reloads that version's PHP-FPM, so the sites can use it. PHP's packages must all be the same
 # build, so apt can update the rest of PHP with it. As for igbinary, dpkg is told to keep
 # EngineScript's configuration files.
+#
+# apt's package lists are refreshed first (apt_update_with_retry), once and only when a package
+# is missing: the PHP repository keeps only its latest builds, so an install from lists older
+# than its latest release asks for a file it no longer serves (404 Not Found). When the lists
+# cannot be refreshed, nothing is installed and the upgrade runs again on the next update.
 function ensure_php_soap() {
-    local ver failures=0
+    local ver failures=0 lists_refreshed=0
     while IFS= read -r ver; do
         [[ -n "${ver}" ]] || continue
         package_is_installed "php${ver}-soap" && continue
+        if [[ "${lists_refreshed}" -eq 0 ]]; then
+            apt_update_with_retry > /dev/null || return 1
+            lists_refreshed=1
+        fi
         echo "Installing php${ver}-soap..."
         if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
             -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "php${ver}-soap" > /dev/null; then

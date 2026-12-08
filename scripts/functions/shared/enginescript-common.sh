@@ -2143,6 +2143,29 @@ function install_enginescript_logrotate() {
 
 
 # ----------------------------------------------------------------
+# Turn off systemd's terminal context codes at the shell prompt (OSC 3008, Ubuntu 26.04). Its
+# profile.d script marks every prompt and command for terminals that show such context; SSH
+# clients that do not know the codes print them as text before every prompt. Nothing on the
+# server reads them. This is the opt-out systemd's script documents: its link in /etc/profile.d
+# goes, and a /dev/null override in /etc/tmpfiles.d stops systemd-tmpfiles from creating the link
+# again at boot. Only systemd's link is removed (a symlink); without one (Ubuntu 24.04, or turned
+# off already), nothing changes. To turn the codes back on:
+#   rm /etc/tmpfiles.d/20-systemd-osc-context.conf && systemd-tmpfiles --create
+# ES_ETC_DIR overrides /etc for tests.
+function disable_systemd_osc_context() {
+    local etc="${ES_ETC_DIR:-/etc}"
+    local link="${etc}/profile.d/80-systemd-osc-context.sh"
+    local override="${etc}/tmpfiles.d/20-systemd-osc-context.conf"
+    [[ -h "${link}" ]] || return 0
+    rm -f "${link}" || return 1
+    if [[ ! -e "${override}" && ! -h "${override}" ]]; then
+        mkdir -p "${etc}/tmpfiles.d" && ln -s /dev/null "${override}" || return 1
+    fi
+    echo "Shell prompt: systemd's terminal context codes turned off (new logins)."
+}
+
+
+# ----------------------------------------------------------------
 # Cap the systemd journal (config/etc/systemd/journald.conf.d/enginescript.conf); journald shrinks
 # it to the cap when it restarts. journald restarts only when the server's copy of the file
 # differs, so a settings sync that changes nothing leaves it running.
