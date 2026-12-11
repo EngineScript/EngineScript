@@ -129,6 +129,7 @@ PARITY_JOBS = (
     "lint",
     "unit-coverage",
     "php-version-test",
+    "coverage-upload",
 )
 # "changes" decides on a pull request whether the parity jobs run; "control-panel-checks" needs every
 # job and is the one required status check on master (Q-003).
@@ -156,7 +157,8 @@ class WorkflowTests(unittest.TestCase):
     def test_each_parity_job_runs_only_when_the_panel_changed(self) -> None:
         for job, body in workflow_jobs().items():
             with self.subTest(job=job):
-                self.assertIn(f"    needs: {FIRST_JOB}\n", body)
+                # A job that also needs other parity jobs lists them after the first job.
+                self.assertRegex(body, rf"(?m)^    needs: ({FIRST_JOB}|\[{FIRST_JOB}(, [a-z0-9-]+)+\])$")
                 self.assertIn("    if: ${{ needs.changes.outputs.relevant == 'true' }}\n", body)
 
     def test_the_last_job_needs_every_job_and_always_runs(self) -> None:

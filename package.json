@@ -11,11 +11,13 @@
     "lint:html": "html-validate \"config/var/www/admin/control-panel/**/*.html\"",
     "lint:js": "eslint --max-warnings 0 .",
     "lint:md": "markdownlint-cli2",
-    "test": "node --test \"tests/js/**/*.test.mjs\""
+    "test": "node --test \"tests/js/**/*.test.mjs\"",
+    "test:coverage": "c8 --check-coverage --lines 90 --branches 68 --functions 94 --reporter=text --reporter=lcovonly --include=config/var/www/admin/control-panel/dashboard.js --include=\"config/var/www/admin/control-panel/modules/*.js\" node --test \"tests/js/**/*.test.mjs\""
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@stylistic/eslint-plugin": "6.0.1",
+    "c8": "12.0.0",
     "eslint": "10.16.0",
     "eslint-plugin-compat": "7.0.2",
     "eslint-plugin-unicorn": "80.0.0",
@@ -33,6 +35,10 @@
   "overrides": {
     "smol-toml": "1.9.1",
     "katex": "0.19.1",
-    "re2js": "2.8.7"
+    "re2js": "2.8.7",
+    "test-exclude": {
+      "glob": "14.0.9",
+      "minimatch": "11.0.12"
+    }
   }
 }

@@ -8,20 +8,27 @@
  * fresh modules. jsdom renders the real index.html; a resource loader serves the
  * panel's own files and answers the Font Awesome stylesheet as the test asks, so
  * fontawesome-check.js runs as in a browser. jsdom does not run module scripts,
- * so the helper imports the real dashboard.js with jsdom's window as the global
- * scope and fires DOMContentLoaded, as a browser does after module scripts.
+ * so the helper imports the repository's own dashboard.js, with jsdom's window as
+ * the global scope, and fires DOMContentLoaded, as a browser does after module
+ * scripts. It imports it with the load's version (?v=<version>), and
+ * panel-hooks.mjs gives the dashboard's module imports the same version, so
+ * every load still gets fresh modules and coverage measures the real files.
  *
  * API responses come from the panel's PHP (render-api.php). The page's fetch()
  * is answered from them and every call is recorded.
  */
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { register } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { JSDOM, VirtualConsole, requestInterceptor } from "jsdom";
 
 export const PANEL = fileURLToPath(new URL("../../config/var/www/admin/control-panel/", import.meta.url));
+
+// Gives the dashboard's module imports the version of the page load that imports them.
+register(new URL("panel-hooks.mjs", import.meta.url));
 const VARIABLES = readFileSync(new URL("../../enginescript-variables.txt", import.meta.url), "utf8");
 export const FONTAWESOME_VER = /^FONTAWESOME_VER="([^"]+)"/m.exec(VARIABLES)[1];
 export const BASE = "https://admin.example.test";
@@ -184,7 +191,8 @@ export async function loadPage({ api = {}, fetch: answer = null, fontAwesome = "
     }
   });
 
-  await import(`${pathToFileURL(path.join(dir, "dashboard.js")).href}?v=${version}`);
+  // The repository's own file, so coverage measures it; panel-hooks.mjs versions its imports.
+  await import(`${pathToFileURL(path.join(PANEL, "dashboard.js")).href}?v=${version}`);
   window.document.dispatchEvent(new window.Event("DOMContentLoaded"));
   await settle();
 

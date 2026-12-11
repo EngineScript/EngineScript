@@ -5,12 +5,14 @@ name: Control Panel
 # - PHPCS with PHPCompatibility, and PHP-CS-Fixer for the PER Coding Style
 # - PHPMD, Psalm with taint analysis, PHPStan, and a Rector dry run
 # - dependency vulnerabilities and a scan of the panel's own PHP for unsafe calls
-# - the JavaScript tests (tests/js), with a no-test check and an intentionally failing control
+# - the JavaScript tests (tests/js), with a no-test check and an intentionally failing control,
+#   and their coverage of the dashboard's modules, with minimums
 # - YAML, workflow, Python, Markdown, JavaScript, CSS, and HTML linting (yamllint, actionlint,
 #   zizmor, Ruff, mypy, markdownlint, ESLint, Stylelint, html-validate), with modern-JavaScript
 #   rules and checks against the supported browsers; the repository script tests and the
 #   deployment check
 # - unit test line coverage with a minimum, and the unit suite on every supported PHP version
+# - the PHP and JavaScript coverage reports, sent to Codacy together
 # The integration suite (tests/integration) runs on a real EngineScript server, a container of
 # the local server test suite, not here (D-075). Each job files an issue when it fails on master.
 # On a pull request, "changes" runs first and the checks run only when the panel's files changed;
@@ -718,6 +720,31 @@ jobs:
           grep -q 'JavaScript intentional assertion control' "$RUNNER_TEMP/es-intentional-failure.txt"
           echo 'Intentional-assertion control failed as expected.'
 
+      - name: Run JavaScript tests with coverage
+        id: run_javascript_coverage
+        run: |
+          # The npm script measures the dashboard's modules with c8, which merges the coverage of
+          # every page load's freshly imported modules, holds the line, branch, and function
+          # minimums, fails below any of them, and writes coverage/lcov.info. Run it locally with
+          # the same command.
+          npm run test:coverage
+          cp coverage/lcov.info "$RUNNER_TEMP/es-diagnostics/lcov.info"
+          # A report that does not cover a module would pass the minimums without measuring it.
+          grep -qx 'SF:config/var/www/admin/control-panel/dashboard.js' coverage/lcov.info
+          grep -qx 'SF:config/var/www/admin/control-panel/modules/api.js' coverage/lcov.info
+          grep -qx 'SF:config/var/www/admin/control-panel/modules/state.js' coverage/lcov.info
+          grep -qx 'SF:config/var/www/admin/control-panel/modules/utils.js' coverage/lcov.info
+
+      - name: Keep the JavaScript coverage report
+        id: keep_javascript_coverage
+        # The Coverage Upload job sends it to Codacy with the PHP report.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-javascript
+          path: coverage/lcov.info
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Preserve diagnostic summary
         id: preserve_diagnostics
         if: ${{ always() }}
@@ -730,6 +757,8 @@ jobs:
             setup_node=${{ steps.setup_node.outcome }}
             install_npm_dependencies=${{ steps.install_npm_dependencies.outcome }}
             run_javascript_tests=${{ steps.run_javascript_tests.outcome }}
+            run_javascript_coverage=${{ steps.run_javascript_coverage.outcome }}
+            keep_javascript_coverage=${{ steps.keep_javascript_coverage.outcome }}
         run: |
           mkdir -p "$RUNNER_TEMP/es-diagnostics"
           printf '%s\n' "$STEP_RESULTS" > "$RUNNER_TEMP/es-diagnostics/steps.txt"
@@ -760,7 +789,7 @@ jobs:
         uses: JasonEtco/create-an-issue@1b14a70e4d8dc185e5cc76d3bec9eab20257b2c5  # v2.9.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FAILURE_STAGE: ${{ steps.checkout_code.outcome == 'failure' && 'checkout_code' || steps.setup_php.outcome == 'failure' && 'setup_php' || steps.install_composer_dependencies.outcome == 'failure' && 'install_composer_dependencies' || steps.setup_node.outcome == 'failure' && 'setup_node' || steps.install_npm_dependencies.outcome == 'failure' && 'install_npm_dependencies' || steps.run_javascript_tests.outcome == 'failure' && 'run_javascript_tests' || 'unknown_or_canceled' }}
+          FAILURE_STAGE: ${{ steps.checkout_code.outcome == 'failure' && 'checkout_code' || steps.setup_php.outcome == 'failure' && 'setup_php' || steps.install_composer_dependencies.outcome == 'failure' && 'install_composer_dependencies' || steps.setup_node.outcome == 'failure' && 'setup_node' || steps.install_npm_dependencies.outcome == 'failure' && 'install_npm_dependencies' || steps.run_javascript_tests.outcome == 'failure' && 'run_javascript_tests' || steps.run_javascript_coverage.outcome == 'failure' && 'run_javascript_coverage' || steps.keep_javascript_coverage.outcome == 'failure' && 'keep_javascript_coverage' || 'unknown_or_canceled' }}
           PHP_VERSION: '8.3'
           WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         with:
@@ -999,32 +1028,15 @@ jobs:
             }
           ' "$RUNNER_TEMP/es-diagnostics/clover.xml" "$MINIMUM_LINE_COVERAGE"
 
-      - name: Upload coverage to Codacy
-        id: upload_coverage
-        # Dependabot's and forks' pull requests get no secrets, so they skip the upload. A failed
-        # upload fails the job on pushes; on a pull request it is reported without blocking it.
-        if: ${{ github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        continue-on-error: ${{ github.event_name == 'pull_request' }}
-        env:
-          CODACY_PROJECT_TOKEN: ${{ secrets.CODACY_PROJECT_TOKEN }}
-          # Codacy's coverage reporter, pinned: update the version and the SHA-512 together, from
-          # the release's codacy-coverage-reporter-linux.SHA512SUM file
-          # (https://github.com/codacy/codacy-coverage-reporter/releases). Dependabot does not track it.
-          CODACY_REPORTER_VERSION: '14.1.3'
-          CODACY_REPORTER_SHA512: '73a6c93fc5db509fd0423d6e545759c3f61d8360ee12054e32a9277daab6add0da6c6639248f6ed6c0042366440293ebc0b6144325aef52c5d3d4b230d65eb17'
-          # Codacy analyzes a pull request's head commit, not the merge commit GitHub checks out
-          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if [ -z "$CODACY_PROJECT_TOKEN" ]; then
-            echo "::error::The CODACY_PROJECT_TOKEN secret is not set, so Codacy cannot receive this commit's coverage."
-            exit 1
-          fi
-          reporter="$RUNNER_TEMP/codacy-coverage-reporter"
-          curl --proto '=https' --fail --silent --show-error --location --retry 3 --output "$reporter" \
-            "https://github.com/codacy/codacy-coverage-reporter/releases/download/$CODACY_REPORTER_VERSION/codacy-coverage-reporter-linux"
-          echo "$CODACY_REPORTER_SHA512  $reporter" | sha512sum --check --strict -
-          chmod +x "$reporter"
-          "$reporter" report --commit-uuid "$COMMIT_SHA" -r "$RUNNER_TEMP/es-diagnostics/clover.xml"
+      - name: Keep the PHP coverage report
+        id: keep_php_coverage
+        # The Coverage Upload job sends it to Codacy with the JavaScript report.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: coverage-php
+          path: ${{ runner.temp }}/es-diagnostics/clover.xml
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Preserve diagnostic summary
         id: preserve_diagnostics
@@ -1037,7 +1049,7 @@ jobs:
             install_composer_dependencies=${{ steps.install_composer_dependencies.outcome }}
             run_unit_tests_with_coverage=${{ steps.run_unit_tests_with_coverage.outcome }}
             check_line_coverage=${{ steps.check_line_coverage.outcome }}
-            upload_coverage=${{ steps.upload_coverage.outcome }}
+            keep_php_coverage=${{ steps.keep_php_coverage.outcome }}
         run: |
           mkdir -p "$RUNNER_TEMP/es-diagnostics"
           printf '%s\n' "$STEP_RESULTS" > "$RUNNER_TEMP/es-diagnostics/steps.txt"
@@ -1068,7 +1080,7 @@ jobs:
         uses: JasonEtco/create-an-issue@1b14a70e4d8dc185e5cc76d3bec9eab20257b2c5  # v2.9.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FAILURE_STAGE: ${{ steps.checkout_code.outcome == 'failure' && 'checkout_code' || steps.setup_php.outcome == 'failure' && 'setup_php' || steps.install_composer_dependencies.outcome == 'failure' && 'install_composer_dependencies' || steps.run_unit_tests_with_coverage.outcome == 'failure' && 'run_unit_tests_with_coverage' || steps.check_line_coverage.outcome == 'failure' && 'check_line_coverage' || steps.upload_coverage.outcome == 'failure' && 'upload_coverage' || 'unknown_or_canceled' }}
+          FAILURE_STAGE: ${{ steps.checkout_code.outcome == 'failure' && 'checkout_code' || steps.setup_php.outcome == 'failure' && 'setup_php' || steps.install_composer_dependencies.outcome == 'failure' && 'install_composer_dependencies' || steps.run_unit_tests_with_coverage.outcome == 'failure' && 'run_unit_tests_with_coverage' || steps.check_line_coverage.outcome == 'failure' && 'check_line_coverage' || steps.keep_php_coverage.outcome == 'failure' && 'keep_php_coverage' || 'unknown_or_canceled' }}
           PHP_VERSION: '8.4'
           WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         with:
@@ -1181,9 +1193,77 @@ jobs:
           filename: .github/ISSUE_TEMPLATE/php-version-test-failure.md
           update_existing: false
 
+  coverage-upload:
+    name: Coverage Upload (Codacy)
+    # Both reports come from these jobs, so the upload waits for them.
+    needs: [changes, unit-coverage, javascript-tests]
+    if: ${{ needs.changes.outputs.relevant == 'true' }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read  # check out the repository and download the coverage artifacts
+      issues: write  # the job files an issue when it fails on master
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        id: checkout_code
+        # The PHP report names files by their path in the runner's checkout, which this checkout repeats.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download coverage reports
+        id: download_coverage_reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: coverage-*
+          path: ${{ runner.temp }}/coverage
+
+      - name: Upload coverage to Codacy
+        id: upload_coverage
+        # Dependabot's and forks' pull requests get no secrets, so they skip the upload. A failed
+        # upload fails the job on pushes; on a pull request it is reported without blocking it.
+        if: ${{ github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        env:
+          CODACY_PROJECT_TOKEN: ${{ secrets.CODACY_PROJECT_TOKEN }}
+          # Codacy's coverage reporter, pinned: update the version and the SHA-512 together, from
+          # the release's codacy-coverage-reporter-linux.SHA512SUM file
+          # (https://github.com/codacy/codacy-coverage-reporter/releases). Dependabot does not track it.
+          CODACY_REPORTER_VERSION: '14.1.3'
+          CODACY_REPORTER_SHA512: '73a6c93fc5db509fd0423d6e545759c3f61d8360ee12054e32a9277daab6add0da6c6639248f6ed6c0042366440293ebc0b6144325aef52c5d3d4b230d65eb17'
+          # Codacy analyzes a pull request's head commit, not the merge commit GitHub checks out
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$CODACY_PROJECT_TOKEN" ]; then
+            echo "::error::The CODACY_PROJECT_TOKEN secret is not set, so Codacy cannot receive this commit's coverage."
+            exit 1
+          fi
+          reporter="$RUNNER_TEMP/codacy-coverage-reporter"
+          curl --proto '=https' --fail --silent --show-error --location --retry 3 --output "$reporter" \
+            "https://github.com/codacy/codacy-coverage-reporter/releases/download/$CODACY_REPORTER_VERSION/codacy-coverage-reporter-linux"
+          echo "$CODACY_REPORTER_SHA512  $reporter" | sha512sum --check --strict -
+          chmod +x "$reporter"
+          # One partial report per language, then final: Codacy combines the reports of one commit
+          # only when every report is partial and a final notice follows them.
+          "$reporter" report --partial --commit-uuid "$COMMIT_SHA" -r "$RUNNER_TEMP/coverage/coverage-php/clover.xml"
+          "$reporter" report --partial --commit-uuid "$COMMIT_SHA" -r "$RUNNER_TEMP/coverage/coverage-javascript/lcov.info"
+          "$reporter" final --commit-uuid "$COMMIT_SHA"
+
+      - name: Create issue on failure
+        id: create_issue_on_failure
+        if: ${{ failure() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.actor != 'dependabot[bot]' }}
+        uses: JasonEtco/create-an-issue@1b14a70e4d8dc185e5cc76d3bec9eab20257b2c5  # v2.9.2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FAILURE_STAGE: ${{ steps.checkout_code.outcome == 'failure' && 'checkout_code' || steps.download_coverage_reports.outcome == 'failure' && 'download_coverage_reports' || steps.upload_coverage.outcome == 'failure' && 'upload_coverage' || 'unknown_or_canceled' }}
+          WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          filename: .github/ISSUE_TEMPLATE/coverage-upload-failure.md
+          update_existing: false
+
   control-panel-checks:
     name: Control Panel checks
-    needs: [changes, phpcs, phpmd, psalm-analysis, security-check, phpstan, rector, javascript-tests, lint, unit-coverage, php-version-test]
+    needs: [changes, phpcs, phpmd, psalm-analysis, security-check, phpstan, rector, javascript-tests, lint, unit-coverage, php-version-test, coverage-upload]
     if: ${{ always() }}
     runs-on: ubuntu-26.04
     permissions: {}
