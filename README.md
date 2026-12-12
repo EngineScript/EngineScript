@@ -233,9 +233,9 @@ EngineScript includes a web-based admin control panel at `https://admin.yourdoma
 |Software|Version|Source|
 |-|-|-|
 |**Certificate Management**|||
-|ACME.sh|3.1.7|<https://github.com/acmesh-official/acme.sh>|
+|ACME.sh|3.1.8|<https://github.com/acmesh-official/acme.sh>|
 |**Web Server**|||
-|NGINX MAINLINE|1.31.10|<https://nginx.org/en/download.html>|
+|NGINX MAINLINE|1.31.11|<https://nginx.org/en/download.html>|
 |NGINX CACHE PURGE|4.0.2|<https://github.com/nginx-modules/ngx_cache_purge>|
 |NGINX HEADERS MORE|0.42|<https://github.com/openresty/headers-more-nginx-module>|
 |NGINX BROTLI|Latest|<https://github.com/google/ngx_brotli>|
