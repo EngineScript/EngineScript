@@ -71,28 +71,6 @@ DEFAULT_URL_VALIDATION_REGEX="$(build_default_url_validation_regex)"
 readonly DEFAULT_URL_VALIDATION_REGEX
 URL_VALIDATION_REGEX="${URL_VALIDATION_REGEX:-$DEFAULT_URL_VALIDATION_REGEX}"
 
-# Refuse an archive with an absolute path or a parent-directory (..) segment in any entry, so
-# extracting it cannot write outside the target folder (Zip Slip). Takes the outer .zip and the
-# files/<site>_files_<timestamp>.tar.zst (or .tar.gz) inside it.
-# Usage: validate_archive_paths <archive.zip|archive.tar.zst|archive.tar.gz>
-validate_archive_paths() {
-    local archive_file="$1" entry archive_entries tar_option
-
-    if [[ "${archive_file}" == *.zip ]]; then
-        archive_entries="$(unzip -Z -1 "${archive_file}")"
-    else
-        tar_option="$(es_tar_read_option "${archive_file}")" \
-            && archive_entries="$(tar "${tar_option}" -tf "${archive_file}")"
-    fi || { echo "FAILED: Could not read archive ${archive_file}"; return 1; }
-
-    while IFS= read -r entry; do
-        if [[ "$entry" == /* ]] || [[ "$entry" =~ (^|/)\.\.(\/|$) ]]; then
-            echo "FAILED: Unsafe path detected in archive ${archive_file}: ${entry}"
-            return 1
-        fi
-    done <<< "$archive_entries"
-}
-
 # Print the directory containing wp-config.php for a WordPress file tree.
 find_wordpress_files_source_path() {
     local search_root="$1"
@@ -195,8 +173,8 @@ extract_prefix_from_db() {
     # Look for CREATE TABLE or INSERT INTO lines with common tables (_options or _users)
     # Capture the table name between backticks/quotes, then strip _options/_users to derive prefix
     local search_pattern="(CREATE TABLE|INSERT INTO)[[:space:]]+(\`|\")[^\`\"]+_(options|users)(\`|\")"
-    # NOTE: [^\`\"]+ intentionally allows hyphens and other characters valid in MySQL table names,
-    # broadening the previous [a-zA-Z0-9_]+ which would miss prefixes like "my-site_".
+    # [^\`\"]+ finds the table even when its name has other characters; the caller then refuses a
+    # prefix WordPress would not accept (site_archive_valid_table_prefix)
     local table_name=""
 
     # A compressed dump (.sql.zst, .sql.gz) is read through its decompressor; a plain .sql directly
@@ -264,7 +242,7 @@ mkdir -p "${WP_EXTRACTED_PATH}"
 EXTRACT_STATUS=1 # Default to failure
 
 echo "Extracting combined zip file: ${COMBINED_ARCHIVE_FILE}"
-if validate_archive_paths "${COMBINED_ARCHIVE_FILE}"; then
+if site_archive_check_entries "${COMBINED_ARCHIVE_FILE}"; then
     unzip -q "${COMBINED_ARCHIVE_FILE}" -d "${WP_EXTRACTED_PATH}"
     EXTRACT_STATUS=$?
 else
@@ -319,8 +297,11 @@ fi
 WP_FILES_ARCHIVE_PATH="${WP_FILES_ARCHIVE_CANDIDATES[0]}"
 echo "Extracting WordPress files archive: ${WP_FILES_ARCHIVE_PATH}"
 mkdir -p "${WP_FILES_EXTRACTED_PATH}"
-if ! validate_archive_paths "${WP_FILES_ARCHIVE_PATH}" \
-    || ! tar "$(es_tar_read_option "${WP_FILES_ARCHIVE_PATH}")" -xf "${WP_FILES_ARCHIVE_PATH}" -C "${WP_FILES_EXTRACTED_PATH}"; then
+# The archive's owners and modes are not kept: its files belong to root until they are given to
+# www-data with the site
+if ! site_archive_check_entries "${WP_FILES_ARCHIVE_PATH}" \
+    || ! tar "$(es_tar_read_option "${WP_FILES_ARCHIVE_PATH}")" -xf "${WP_FILES_ARCHIVE_PATH}" \
+        --no-same-owner --no-same-permissions -C "${WP_FILES_EXTRACTED_PATH}"; then
     die "Could not extract WordPress files archive."
 fi
 
@@ -333,7 +314,7 @@ echo "PASSED: Archive extracted. WordPress source path set to: ${WP_FILES_SOURCE
 # The manifest's table_prefix is the site's $table_prefix (EngineScript's exports and the Site
 # Exporter plugin write it). Archives without it: taken from the table names in the dump.
 PREFIX="$(site_archive_manifest_value "${MANIFEST_PATH}" table_prefix)"
-if [[ "${PREFIX}" =~ ^[A-Za-z0-9_]+$ ]]; then
+if site_archive_valid_table_prefix "${PREFIX}"; then
     echo "PASSED: Table prefix from manifest.txt: ${PREFIX}"
 else
     echo "Extracting table prefix from database file: ${DB_SOURCE_PATH}"
@@ -342,6 +323,13 @@ else
         echo "FAILED: Could not automatically determine table prefix from database file: ${DB_SOURCE_PATH}"
         echo "Please ensure the database dump contains standard WordPress tables like 'wp_options'/'yourprefix_options' or 'wp_users'/'yourprefix_users'."
         exit 1 # Exit if DB extraction fails
+    fi
+    # The name comes from the archive: WordPress accepts only letters, digits, and underscores,
+    # and anything else would also reach the sed that writes wp-config.php below
+    if ! site_archive_valid_table_prefix "${PREFIX}"; then
+        echo "FAILED: The table names in ${DB_SOURCE_PATH} give a prefix with characters WordPress does not accept"
+        echo "(only letters, digits, and underscores): $(printf '%q' "${PREFIX}")"
+        exit 1
     fi
     echo "PASSED: Determined table prefix from database: ${PREFIX}"
 fi
@@ -596,8 +584,9 @@ mkdir -p "${TARGET_WP_PATH}" || die "Could not create ${TARGET_WP_PATH}."
 
 # --- Import WordPress Files ---
 echo "Copying WordPress files from ${WP_FILES_SOURCE_PATH} to ${TARGET_WP_PATH}..." # Use the determined source path
-# Use rsync for efficiency and better handling of permissions/ownership later
-rsync -av --exclude 'wp-config.php' "${WP_FILES_SOURCE_PATH}/" "${TARGET_WP_PATH}/" \
+# Without the archive's owners, devices, or special files, and with plain modes (no setuid):
+# set_www_data_tree below gives the files to www-data
+rsync -rlptv --chmod=D0755,F0644 --no-devices --no-specials --exclude 'wp-config.php' "${WP_FILES_SOURCE_PATH}/" "${TARGET_WP_PATH}/" \
     || die "Could not copy the WordPress files to ${TARGET_WP_PATH}."
 echo "WordPress files copied."
 
@@ -609,6 +598,8 @@ create_extra_wp_dirs "${SITE_URL}"
 echo "Creating new wp-config.php with EngineScript settings..."
 cp -rf "/usr/local/bin/enginescript/config/var/www/wordpress/wp-config.php" "${TARGET_WP_PATH}/wp-config.php" \
     || die "Could not create wp-config.php."
+# The prefix was checked above; checked again here because it reaches sed
+site_archive_valid_table_prefix "${PREFIX}" || die "The table prefix is not one WordPress accepts."
 # Use *new* DB credentials and *original* prefix. The addresses (https://SEDURL) take the site's
 # host, www.<domain> when the import keeps www; the log and file paths keep the domain.
 sed -i \

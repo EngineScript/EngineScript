@@ -51,6 +51,44 @@ function site_archive_free_kb() {
     df -Pk "${folder}" | awk 'NR == 2 {print $4}'
 }
 
+# Refuse an archive that vhost-import.sh, run as root, must not extract. That is any entry with
+# an absolute path or a parent-directory (..) segment, which could write outside the target folder
+# (Zip Slip), and, in a tar archive, any entry that is not a file, a folder, or a symbolic link:
+# tar run as root would create the device (a raw disk the site could then read and write), named
+# pipe, or hard link. Takes the outer .zip and the files/<site>_files_<timestamp>.tar.zst (or
+# .tar.gz) inside it.
+# Usage: site_archive_check_entries <archive.zip|archive.tar.zst|archive.tar.gz>
+function site_archive_check_entries() {
+    local archive_file="$1" entry archive_entries tar_option entry_types
+
+    if [[ "${archive_file}" == *.zip ]]; then
+        archive_entries="$(unzip -Z -1 "${archive_file}")"
+    else
+        # tar -tv starts each line with the entry's type: - file, d folder, l symbolic link
+        tar_option="$(es_tar_read_option "${archive_file}")" \
+            && archive_entries="$(tar "${tar_option}" -tf "${archive_file}")" \
+            && entry_types="$(set -o pipefail; tar "${tar_option}" -tvf "${archive_file}" | cut -c 1 | sort -u | tr -d '\n')"
+    fi || { echo "FAILED: Could not read archive ${archive_file}"; return 1; }
+
+    if [[ "${entry_types:-}" =~ [^dl-] ]]; then
+        echo "FAILED: Archive ${archive_file} holds entries that are not files, folders, or symbolic links (devices, named pipes, or hard links)"
+        return 1
+    fi
+    while IFS= read -r entry; do
+        if [[ "$entry" == /* ]] || [[ "$entry" =~ (^|/)\.\.(\/|$) ]]; then
+            echo "FAILED: Unsafe path detected in archive ${archive_file}: ${entry}"
+            return 1
+        fi
+    done <<< "$archive_entries"
+}
+
+# Succeed when a table prefix is one WordPress accepts: letters, digits, and underscores. That
+# also keeps it safe in the sed that writes it into wp-config.php as root.
+# Usage: site_archive_valid_table_prefix <prefix>
+function site_archive_valid_table_prefix() {
+    [[ "$1" =~ ^[A-Za-z0-9_]+$ ]]
+}
+
 # Succeed when a value is a web address: http:// or https://, without spaces or control characters
 # Usage: site_address_is_url <value>
 function site_address_is_url() {

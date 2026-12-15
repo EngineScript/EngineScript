@@ -110,8 +110,10 @@ rollback_switch() {
             echo "CRITICAL: The restored Nginx configuration fails nginx -t. Run 'nginx -t' and fix it." >&2
         fi
     fi
+    # phpSysInfo's folder belongs to www-data, so its settings are written back as www-data
     if [[ -f "${ROLLBACK_DIR}/phpsysinfo.ini" ]]; then
-        cp -p "${ROLLBACK_DIR}/phpsysinfo.ini" /var/www/admin/tools/phpsysinfo/phpsysinfo.ini
+        write_as_www_data /var/www/admin/tools/phpsysinfo/phpsysinfo.ini < "${ROLLBACK_DIR}/phpsysinfo.ini" \
+            || echo "Error: Could not restore /var/www/admin/tools/phpsysinfo/phpsysinfo.ini" >&2
     fi
 
     if [[ "${NEW_WAS_INSTALLED}" == "0" ]]; then
@@ -142,8 +144,10 @@ if [[ "${SWITCH_NEEDED}" == "1" ]]; then
         exit 1
     fi
     cp -p /etc/apt/preferences.d/php*-block "${ROLLBACK_DIR}/apt-preferences/" 2> /dev/null || true
-    if [[ -f /var/www/admin/tools/phpsysinfo/phpsysinfo.ini ]]; then
-        cp -p /var/www/admin/tools/phpsysinfo/phpsysinfo.ini "${ROLLBACK_DIR}/phpsysinfo.ini"
+    # Read as www-data, which owns phpSysInfo's folder (read_as_www_data says why)
+    if [[ -f /var/www/admin/tools/phpsysinfo/phpsysinfo.ini ]] \
+        && ! read_as_www_data /var/www/admin/tools/phpsysinfo/phpsysinfo.ini > "${ROLLBACK_DIR}/phpsysinfo.ini"; then
+        rm -f "${ROLLBACK_DIR}/phpsysinfo.ini"
     fi
     # Dated backup of the PHP configuration as well
     /usr/local/bin/enginescript/scripts/functions/backup/php-backup.sh 2>> "${ES_STEP_ERROR_LOG}"
@@ -239,11 +243,12 @@ if [[ "${SWITCH_NEEDED}" == "1" ]]; then
     fi
     echo "PASSED: The sites are running on PHP ${NEW_PHP_VER}."
 
-    # The switch is complete: update the other references to the PHP version
+    # The switch is complete: update the other references to the PHP version. phpSysInfo's
+    # settings are edited as www-data, which owns its folder (read_as_www_data says why).
     if [[ -f /var/www/admin/tools/phpsysinfo/phpsysinfo.ini ]]; then
         echo "Updating phpSysInfo configuration..."
         for OLD_VER in "${OLD_PHP_VERS[@]}"; do
-            sed -E -i "s|^([[:space:]]*[[:alnum:]_.-]+[[:space:]]*=[[:space:]]*.*)php${OLD_VER//./\.}(-fpm)?|\1php${NEW_PHP_VER}\2|g" /var/www/admin/tools/phpsysinfo/phpsysinfo.ini
+            (cd / && run_as_www_data sed -E -i "s|^([[:space:]]*[[:alnum:]_.-]+[[:space:]]*=[[:space:]]*.*)php${OLD_VER//./\.}(-fpm)?|\1php${NEW_PHP_VER}\2|g" /var/www/admin/tools/phpsysinfo/phpsysinfo.ini)
         done
     fi
 fi

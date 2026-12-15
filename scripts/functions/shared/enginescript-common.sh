@@ -1044,6 +1044,120 @@ function install_wp_cli_release() {
 
 
 # ----------------------------------------------------------------
+# Write the admin site's login, ADMIN_CONTROL_PANEL_USERNAME and ADMIN_CONTROL_PANEL_PASSWORD
+# (install options), to the file Nginx checks for the admin site and the staging copies. The
+# install and every EngineScript update run it, so a password changed with es.config takes effect,
+# and the old one stops working, at the next update. A file that already holds this login is left
+# as it is; otherwise it is replaced whole through a temporary file, so Nginx never reads half of
+# it. The password reaches openssl on standard input, never on a command line. Returns 1, and
+# leaves the file as it is, when the username or password is empty or PLACEHOLDER (the template's
+# value, which anyone can look up), or holds a line break, or the username holds a colon.
+# ES_ADMIN_HTPASSWD overrides the file for tests.
+# Usage: write_admin_login
+function write_admin_login() {
+    local file="${ES_ADMIN_HTPASSWD:-/etc/nginx/restricted-access/.htpasswd}"
+    local user="${ADMIN_CONTROL_PANEL_USERNAME:-}" password="${ADMIN_CONTROL_PANEL_PASSWORD:-}"
+    local apr1_salt='^[$]apr1[$]([^$]+)[$]' current="" hash temp
+
+    if [[ -z "${user}" || "${user}" == "PLACEHOLDER" || -z "${password}" || "${password}" == "PLACEHOLDER" ]]; then # nosemgrep: generic.secrets.gitleaks.hashicorp-tf-password.hashicorp-tf-password -- the template's placeholder, not a password
+        echo "Error: Set ADMIN_CONTROL_PANEL_USERNAME and ADMIN_CONTROL_PANEL_PASSWORD in the options file (es.config); they are empty or PLACEHOLDER. The admin login was not changed." >&2
+        [[ "$(head -n 1 "${file}" 2> /dev/null)" == PLACEHOLDER:* ]] \
+            && echo "WARNING: The admin site now accepts the template's login (PLACEHOLDER), which anyone can look up. Set a username and password with es.config, then run es.update." >&2
+        return 1
+    fi
+    if [[ "${user}" == *[:$'\n']* || "${password}" == *$'\n'* ]]; then
+        echo "Error: ADMIN_CONTROL_PANEL_USERNAME cannot hold a colon, and neither it nor ADMIN_CONTROL_PANEL_PASSWORD a line break. The admin login was not changed." >&2
+        return 1
+    fi
+
+    # Already this login: the file stays as it is
+    [[ -f "${file}" ]] && current="$(cat "${file}")"
+    if [[ "${current%%:*}" == "${user}" && "${current#*:}" =~ ${apr1_salt} ]] \
+        && hash="$(printf '%s' "${password}" | openssl passwd -apr1 -salt "${BASH_REMATCH[1]}" -stdin)" \
+        && [[ "${current}" == "${user}:${hash}" ]]; then
+        return 0
+    fi
+
+    hash="$(printf '%s' "${password}" | openssl passwd -apr1 -stdin)" \
+        || { echo "Error: openssl could not hash the admin password. The admin login was not changed." >&2; return 1; }
+    mkdir -p "$(dirname "${file}")" && temp="$(mktemp "$(dirname "${file}")/.htpasswd.XXXXXX")" || return 1
+    if printf '%s:%s\n' "${user}" "${hash}" > "${temp}" && chown root:www-data "${temp}" && chmod 640 "${temp}" \
+        && mv -f "${temp}" "${file}"; then
+        echo "The admin login (${user}) was written to ${file}."
+        return 0
+    fi
+    rm -f "${temp}"
+    echo "Error: Failed to write the admin login to ${file}. The admin login was not changed." >&2
+    return 1
+}
+
+
+# ----------------------------------------------------------------
+# Set up Composer, which WP-CLI uses to install and update its packages as root: its home is a
+# folder only root can open, with HTTPS-only GitHub access in its config.json. The home was once a
+# fixed name in /tmp, where any user, a site's PHP included, could make that folder first and write
+# the config that root's Composer then reads. A home that is a link or not owned by root is
+# refused. Git gets the same HTTPS rewrites. ES_COMPOSER_HOME overrides the folder for tests.
+# Usage: configure_wp_cli_package_fetching
+function configure_wp_cli_package_fetching() {
+    local home="${ES_COMPOSER_HOME:-/var/lib/enginescript/composer}"
+
+    if [[ -L "${home}" ]] || { [[ -e "${home}" ]] && [[ ! -d "${home}" || "$(stat -c %u "${home}")" != "$(id -u)" ]]; }; then
+        echo "Error: ${home} is not a folder owned by $(id -un); Composer was not set up." >&2
+        return 1
+    fi
+    mkdir -p "${home}" && chmod 700 "${home}" \
+        || { echo "Error: Failed to create Composer home at ${home}" >&2; return 1; }
+    export COMPOSER_ALLOW_SUPERUSER=1
+    export COMPOSER_HOME="${home}"
+
+    # shellcheck disable=SC2016  # PHP code: its $ variables are PHP's, not the shell's
+    php -r '
+        $file = rtrim($argv[1], "/") . "/config.json";
+        if (is_link($file)) {
+            fwrite(STDERR, "Error: {$file} is a link; Composer was not set up\n");
+            exit(1);
+        }
+        $config = [];
+        if (is_file($file)) {
+            $contents = file_get_contents($file);
+            if ($contents !== false && trim($contents) !== "") {
+                $decoded = json_decode($contents, true);
+                if (!is_array($decoded)) {
+                    fwrite(STDERR, "Error: Invalid Composer config JSON at {$file}\n");
+                    exit(1);
+                }
+                $config = $decoded;
+            }
+        }
+        if (!isset($config["config"]) || !is_array($config["config"])) {
+            $config["config"] = [];
+        }
+        $config["config"]["github-protocols"] = ["https"];
+        $config["config"]["use-github-api"] = false;
+        $json = json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        if ($json === false || file_put_contents($file, $json . PHP_EOL) === false) {
+            fwrite(STDERR, "Error: Failed to write Composer config at {$file}\n");
+            exit(1);
+        }
+    ' "${home}" || return 1
+
+    local git_config_count=0
+    if [[ "${GIT_CONFIG_COUNT:-}" =~ ^[0-9]+$ ]]; then
+        git_config_count="${GIT_CONFIG_COUNT}"
+    fi
+
+    export GIT_CONFIG_COUNT=$((git_config_count + 2))
+    export "GIT_CONFIG_KEY_${git_config_count}=url.https://github.com/.insteadOf"
+    export "GIT_CONFIG_VALUE_${git_config_count}=git@github.com:"
+
+    local next_git_config=$((git_config_count + 1))
+    export "GIT_CONFIG_KEY_${next_git_config}=url.https://github.com/.insteadOf"
+    export "GIT_CONFIG_VALUE_${next_git_config}=ssh://git@github.com/"
+}
+
+
+# ----------------------------------------------------------------
 # Install the acme.sh release ACME_SH_VER (enginescript-variables.txt), for the install and the
 # daily update. The release's git tag is cloned from GitHub. It must be a signed tag that verifies
 # against the acme.sh maintainer's SSH key, which EngineScript keeps
@@ -2781,8 +2895,13 @@ function build_phpmyadmin() {
         return 1
     fi
     mkdir -p "${dir}/tmp"
-    if [[ -f "${installed_config}" ]]; then
-        cp -p "${installed_config}" "${dir}/config.inc.php" \
+    # Read as www-data, which owns the installed copy: read as root, a link put in its place would
+    # copy a root-only file into a folder that is then given to www-data
+    if [[ -L "${installed_config}" ]]; then
+        echo "Error: ${installed_config} is a link, not phpMyAdmin's settings" >&2
+        return 1
+    elif [[ -f "${installed_config}" ]]; then
+        read_as_www_data "${installed_config}" > "${dir}/config.inc.php" \
             || { echo "Error: Failed to keep ${installed_config}" >&2; return 1; }
     fi
     rm -f "${zip}"

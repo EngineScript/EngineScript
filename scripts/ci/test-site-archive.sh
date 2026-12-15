@@ -428,6 +428,52 @@ https://wwwexample.com|wwwexample.com|wwwexample.com|no|no
 example.com|example.com|example.com|no|no
 EOF
 
+echo "Archive entries the import refuses (site_archive_check_entries)"
+# Runs a command without its output
+quiet() { "$@" > /dev/null 2>&1; }
+# python's tarfile writes device, pipe, and link entries without root
+ENTRIES="${WORK}/entries"
+mkdir -p "${ENTRIES}"
+python3 - "${ENTRIES}" << 'PYEOF'
+import io, sys, tarfile
+out = sys.argv[1]
+def make(name, *members):
+    with tarfile.open(f"{out}/{name}.tar.gz", "w:gz") as tar:
+        for member_name, member_type, extra in members:
+            info = tarfile.TarInfo(member_name)
+            info.type = member_type
+            for key, value in extra.items():
+                setattr(info, key, value)
+            data = b"x" if member_type == tarfile.REGTYPE else b""
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data) if data else None)
+make("good", ("html", tarfile.DIRTYPE, {}), ("html/index.php", tarfile.REGTYPE, {}),
+     ("html/link.php", tarfile.SYMTYPE, {"linkname": "index.php"}))
+make("device", ("html/index.php", tarfile.REGTYPE, {}), ("html/disk", tarfile.BLKTYPE, {"devmajor": 8, "devminor": 0}))
+make("chardev", ("html/mem", tarfile.CHRTYPE, {"devmajor": 1, "devminor": 1}))
+make("fifo", ("html/pipe", tarfile.FIFOTYPE, {}))
+make("hardlink", ("html/index.php", tarfile.REGTYPE, {}), ("html/copy.php", tarfile.LNKTYPE, {"linkname": "html/index.php"}))
+make("parent", ("html/../escape.php", tarfile.REGTYPE, {}))
+make("rooted", ("/etc/escape.php", tarfile.REGTYPE, {}))
+PYEOF
+holds "files, folders, and symbolic links pass" quiet site_archive_check_entries "${ENTRIES}/good.tar.gz"
+lacks "a block device is refused" quiet site_archive_check_entries "${ENTRIES}/device.tar.gz"
+lacks "a character device is refused" quiet site_archive_check_entries "${ENTRIES}/chardev.tar.gz"
+lacks "a named pipe is refused" quiet site_archive_check_entries "${ENTRIES}/fifo.tar.gz"
+lacks "a hard link is refused" quiet site_archive_check_entries "${ENTRIES}/hardlink.tar.gz"
+lacks "a .. segment is refused" quiet site_archive_check_entries "${ENTRIES}/parent.tar.gz"
+lacks "an entry that starts at / is refused" quiet site_archive_check_entries "${ENTRIES}/rooted.tar.gz"
+holds "an archive written by build_site_archive passes" quiet site_archive_check_entries "${FILES}"
+lacks "an archive that cannot be read is refused" quiet site_archive_check_entries "${ENTRIES}/missing.tar.gz"
+
+echo "Table prefixes the import accepts (site_archive_valid_table_prefix)"
+holds "wp_ is accepted" site_archive_valid_table_prefix "wp_"
+holds "Site2_ is accepted" site_archive_valid_table_prefix "Site2_"
+lacks "a hyphen is refused" site_archive_valid_table_prefix "my-site_"
+lacks "a sed delimiter and command are refused" site_archive_valid_table_prefix 'x|;s|.*|id|e;s|a|b_'
+lacks "a command substitution is refused" site_archive_valid_table_prefix 'a$(id)_'
+lacks "an empty prefix is refused" site_archive_valid_table_prefix ""
+
 echo ""
 echo "Passed: ${TESTS_PASSED}, failed: ${TESTS_FAILED}"
 [[ "${TESTS_FAILED}" -eq 0 ]]

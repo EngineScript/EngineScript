@@ -18,57 +18,6 @@ source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh 
 install_wp_cli_release /usr/local/bin/wp || exit 1
 WP_CLI_BIN="/usr/local/bin/wp"
 
-configure_wp_cli_package_fetching() {
-    export COMPOSER_ALLOW_SUPERUSER=1
-    export COMPOSER_HOME="${COMPOSER_HOME:-/tmp/enginescript-composer}"
-    mkdir -p "${COMPOSER_HOME}" || { echo "Error: Failed to create Composer home at ${COMPOSER_HOME}" >&2; exit 1; }
-
-    # shellcheck disable=SC2016
-    php -r '
-        $composerHome = rtrim($argv[1] ?? "", "/");
-        if ($composerHome === "") {
-            fwrite(STDERR, "Error: Composer home was not provided\n");
-            exit(1);
-        }
-        $file = $composerHome . "/config.json";
-        $config = [];
-        if (is_file($file)) {
-            $contents = file_get_contents($file);
-            if ($contents !== false && trim($contents) !== "") {
-                $decoded = json_decode($contents, true);
-                if (!is_array($decoded)) {
-                    fwrite(STDERR, "Error: Invalid Composer config JSON at {$file}\n");
-                    exit(1);
-                }
-                $config = $decoded;
-            }
-        }
-        if (!isset($config["config"]) || !is_array($config["config"])) {
-            $config["config"] = [];
-        }
-        $config["config"]["github-protocols"] = ["https"];
-        $config["config"]["use-github-api"] = false;
-        $json = json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-        if ($json === false || file_put_contents($file, $json . PHP_EOL) === false) {
-            fwrite(STDERR, "Error: Failed to write Composer config at {$file}\n");
-            exit(1);
-        }
-    ' "${COMPOSER_HOME}" || exit 1
-
-    local git_config_count=0
-    if [[ "${GIT_CONFIG_COUNT:-}" =~ ^[0-9]+$ ]]; then
-        git_config_count="${GIT_CONFIG_COUNT}"
-    fi
-
-    export GIT_CONFIG_COUNT=$((git_config_count + 2))
-    export "GIT_CONFIG_KEY_${git_config_count}=url.https://github.com/.insteadOf"
-    export "GIT_CONFIG_VALUE_${git_config_count}=git@github.com:"
-
-    local next_git_config=$((git_config_count + 1))
-    export "GIT_CONFIG_KEY_${next_git_config}=url.https://github.com/.insteadOf"
-    export "GIT_CONFIG_VALUE_${next_git_config}=ssh://git@github.com/"
-}
-
 # The packages add commands; WP-CLI works without them, so a package that fails to install (for
 # example one not yet updated for a new WP-CLI) is reported and the install goes on.
 # WP-CLI shows Composer's whole dependency resolution, so that output is shown only on a failure.
@@ -89,7 +38,7 @@ chmod 775 ~/.wp-cli/cache
 
 # Install WP-CLI Extensions
 # @stable lets Composer pick the newest release that works with the installed WP-CLI.
-configure_wp_cli_package_fetching
+configure_wp_cli_package_fetching || exit 1
 install_wp_cli_package "pantheon-systems/wp_launch_check:@stable"
 install_wp_cli_package "wp-cli/doctor-command:@stable"
 

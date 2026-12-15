@@ -86,6 +86,7 @@ jobs:
           - php-upload-progress
           - php-version
           - redis-config
+          - root-file-safety
           - site-archive
           - tuning-plan
           - wp-cli-release
@@ -103,7 +104,7 @@ jobs:
             || { sudo apt-get update && sudo apt-get install -y zip unzip zstd; }
 
       - name: Install gpg and PHP
-        if: matrix.test == 'wp-cli-release'
+        if: matrix.test == 'wp-cli-release' || matrix.test == 'root-file-safety'
         run: |
           { command -v gpg && command -v gpgv && command -v php; } > /dev/null \
             || { sudo apt-get update && sudo apt-get install -y gnupg gpgv php-cli; }

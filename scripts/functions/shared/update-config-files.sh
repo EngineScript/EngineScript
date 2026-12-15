@@ -7,9 +7,8 @@
 # the individual .conf files for various EngineScript services
 #----------------------------------------------------------------------------------
 
-# Source configuration
-source /usr/local/bin/enginescript/enginescript-variables.txt || { echo "Error: Failed to source /usr/local/bin/enginescript/enginescript-variables.txt" >&2; exit 1; }
-source /home/EngineScript/enginescript-install-options.txt || { echo "Error: Failed to source /home/EngineScript/enginescript-install-options.txt" >&2; exit 1; }
+# EngineScript settings and shared functions (write_admin_login)
+source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh || { echo "Error: Failed to source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh" >&2; exit 1; }
 
 echo "Updating EngineScript configuration files..."
 
@@ -81,6 +80,8 @@ echo "================================="
 CONFIG_FAILED=0
 update_uptimerobot_config
 update_filemanager_login || CONFIG_FAILED=1
+# The admin site's login: a password changed with es.config takes effect here
+write_admin_login || CONFIG_FAILED=1
 
 echo ""
 echo "Configuration update completed!"
