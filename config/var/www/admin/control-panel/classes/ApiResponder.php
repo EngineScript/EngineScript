@@ -23,8 +23,13 @@ final class ApiResponder
     public const int HTTP_TOO_MANY_REQUESTS = 429;
     public const int HTTP_INTERNAL_ERROR = 500;
 
+    // The JSON_HEX_* flags write <, >, &, ' and " inside a value as \u escapes; decoded values are unchanged.
     private const JSON_FLAGS = JSON_UNESCAPED_SLASHES
         | JSON_UNESCAPED_UNICODE
+        | JSON_HEX_TAG
+        | JSON_HEX_AMP
+        | JSON_HEX_APOS
+        | JSON_HEX_QUOT
         | JSON_INVALID_UTF8_SUBSTITUTE
         | JSON_THROW_ON_ERROR;
 
@@ -96,10 +101,23 @@ final class ApiResponder
         }
 
         try {
-            echo json_encode($data, self::JSON_FLAGS);
+            echo $this->encode($data);
         } catch (\JsonException) {
             http_response_code(self::HTTP_INTERNAL_ERROR);
             echo '{"error":"Failed to encode JSON response"}';
         }
+    }
+
+    /**
+     * The JSON text of the data, with no raw <, >, &, ' or " inside any value.
+     *
+     * @throws \JsonException
+     *
+     * @psalm-taint-escape html
+     * @psalm-taint-escape has_quotes
+     */
+    private function encode(mixed $data): string
+    {
+        return json_encode($data, self::JSON_FLAGS);
     }
 }

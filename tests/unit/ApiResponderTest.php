@@ -22,6 +22,15 @@ final class ApiResponderTest extends EsTestCase
         self::assertStringContainsString('https://a.test/x', $result['body'], 'slashes are not escaped');
     }
 
+    public function testHtmlCharactersInValuesAreSentAsJsonEscapes(): void
+    {
+        $result = $this->respond(static fn() => (new ApiResponder())->badRequest("<img src=x onerror='a(\"b\")'>&"));
+
+        self::assertDoesNotMatchRegularExpression('/[<>&\']/', $result['body']);
+        self::assertSame(4, substr_count($result['body'], '"'), 'only the quotes around the key and the value');
+        self::assertSame(['error' => "<img src=x onerror='a(\"b\")'>&"], $result['json']);
+    }
+
     public function testInvalidUtf8BecomesTheReplacementCharacter(): void
     {
         $result = $this->respond(static fn() => (new ApiResponder())->success(['name' => "bad \xC3\x28 byte"]));
