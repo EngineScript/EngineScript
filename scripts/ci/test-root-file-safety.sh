@@ -9,6 +9,7 @@
 # must reach the file only through run_as_www_data. chown and run_as_www_data are stand-ins, so the
 # test runs without root. Needs openssl and php.
 
+# shellcheck disable=SC2034  # ADMIN_CONTROL_PANEL_* are read by write_admin_login (enginescript-common.sh)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -59,7 +60,7 @@ chown() { echo "$*" >> "${WORK}/chown-calls"; }
 
 # True when the password matches the login line's APR1 hash
 login_accepts() {
-  local line="$1" password="$2" salt
+  local line="$1" password="$2" salt # nosemgrep: codacy.bash.security.hard-coded-password -- a parameter, not a password
   salt="$(cut -d '$' -f 3 <<< "${line#*:}")"
   [[ "${line#*:}" == "$(printf '%s' "${password}" | openssl passwd -apr1 -salt "${salt}" -stdin)" ]]
 }
@@ -75,7 +76,7 @@ ADMIN_CONTROL_PANEL_USERNAME="owner"
 ADMIN_CONTROL_PANEL_PASSWORD=""
 lacks "an empty password is refused" write_admin_login
 ADMIN_CONTROL_PANEL_USERNAME="own:er"
-ADMIN_CONTROL_PANEL_PASSWORD="Secret-pass-1"
+ADMIN_CONTROL_PANEL_PASSWORD="Secret-pass-1" # nosemgrep: generic.secrets.gitleaks.hashicorp-tf-password.hashicorp-tf-password -- a test value, not a password
 lacks "a username with a colon is refused" write_admin_login
 ADMIN_CONTROL_PANEL_USERNAME="owner"
 ADMIN_CONTROL_PANEL_PASSWORD=$'two\nlines'
@@ -97,7 +98,7 @@ holds "the same login runs again" write_admin_login
 check "and leaves the file as it was" "$(cat "${ES_ADMIN_HTPASSWD}") $(stat -c %Y "${ES_ADMIN_HTPASSWD}")" \
   "${LINE} $(date -d '2026-01-01 00:00' +%s)"
 
-ADMIN_CONTROL_PANEL_PASSWORD="New-pass-3"
+ADMIN_CONTROL_PANEL_PASSWORD="New-pass-3" # nosemgrep: generic.secrets.gitleaks.hashicorp-tf-password.hashicorp-tf-password -- a test value, not a password
 holds "a changed password is written" write_admin_login
 NEW_LINE="$(cat "${ES_ADMIN_HTPASSWD}")"
 holds "the new password works" login_accepts "${NEW_LINE}" "New-pass-3"

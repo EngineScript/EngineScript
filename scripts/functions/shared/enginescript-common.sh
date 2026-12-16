@@ -1056,7 +1056,7 @@ function install_wp_cli_release() {
 # Usage: write_admin_login
 function write_admin_login() {
     local file="${ES_ADMIN_HTPASSWD:-/etc/nginx/restricted-access/.htpasswd}"
-    local user="${ADMIN_CONTROL_PANEL_USERNAME:-}" password="${ADMIN_CONTROL_PANEL_PASSWORD:-}"
+    local user="${ADMIN_CONTROL_PANEL_USERNAME:-}" password="${ADMIN_CONTROL_PANEL_PASSWORD:-}" # nosemgrep: codacy.bash.security.hard-coded-password -- read from the options file, not hard-coded
     local apr1_salt='^[$]apr1[$]([^$]+)[$]' current="" hash temp
 
     if [[ -z "${user}" || "${user}" == "PLACEHOLDER" || -z "${password}" || "${password}" == "PLACEHOLDER" ]]; then # nosemgrep: generic.secrets.gitleaks.hashicorp-tf-password.hashicorp-tf-password -- the template's placeholder, not a password
