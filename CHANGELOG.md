@@ -19,6 +19,10 @@ Changes are organized by date, with the most recent changes listed first.
   - The EngineScript update now writes the admin login from the options file, so a password you change with `es.config` takes effect at the next update (`es.update` or the daily maintenance), and the old one stops working. Before, only the install wrote it, and a changed password never reached the server.
   - **If your server's admin login is still `PLACEHOLDER`:** set `ADMIN_CONTROL_PANEL_USERNAME` and `ADMIN_CONTROL_PANEL_PASSWORD` with `es.config`, then run `es.update`. Until then, the update warns that the admin site accepts the template's login.
 
+### 🐛 FIXES
+
+- **The post-quantum key exchange upgrade no longer fails on servers that already have the P-384 setting:** on a server whose Nginx update wrote the current key exchange files before that one-time upgrade ran, the update reported "These one-time upgrades did not finish" for it on every run, because it did not recognize the newer setting. It now counts the newer setting as done, and still adds the key exchange to the access log when that is missing.
+
 ## 2026-12-08
 
 ### 🔒 SECURITY
