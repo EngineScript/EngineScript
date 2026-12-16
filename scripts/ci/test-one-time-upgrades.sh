@@ -413,9 +413,24 @@ old_pq_files
 NGINX_ACTIVE=1
 check "a stopped Nginx is not reloaded" "$(run_pq_upgrade):$(pq_same)" "0:2:same same same"
 NGINX_ACTIVE=0
+
+# Files that already have migrate_nginx_key_exchange_p384's list (the current ones), as on a
+# server whose Nginx update wrote them before this upgrade ran, or where it runs again
+rm -rf "${PQ_ROOT}"
+mkdir -p "${PQ_ROOT}/ssl" "${PQ_ROOT}/admin"
+cp "${REPO_ROOT}/config/etc/nginx/ssl/sslshared.conf" "${PQ_ROOT}/ssl/sslshared.conf"
+cp "${REPO_ROOT}/config/etc/nginx/admin/admin.localhost.conf" "${PQ_ROOT}/admin/admin.localhost.conf"
+cp "${REPO_ROOT}/config/etc/nginx/nginx.conf" "${PQ_ROOT}/nginx.conf"
+check "files with the later P-384 list count as done: nothing changes, nothing reloads" \
+  "$(run_pq_upgrade):$(cmp -s "${PQ_ROOT}/ssl/sslshared.conf" "${REPO_ROOT}/config/etc/nginx/ssl/sslshared.conf" \
+    && cmp -s "${PQ_ROOT}/admin/admin.localhost.conf" "${REPO_ROOT}/config/etc/nginx/admin/admin.localhost.conf" && echo same)" "0:2:same"
+# shellcheck disable=SC2016  # Nginx variables, as text
+sed -i 's# \$ssl_curve'"'"';$#'"'"';#' "${PQ_ROOT}/nginx.conf"
+check "with the later list, a log format without \$ssl_curve still gets it" \
+  "$(run_pq_upgrade):$(cmp -s "${PQ_ROOT}/nginx.conf" "${REPO_ROOT}/config/etc/nginx/nginx.conf" && echo same)" "0:3:same"
 unset -f nginx systemctl
 rm -rf "${PQ_ROOT}"
-check "a server without the files is fine, and gets none" "$(run_pq_upgrade):$([[ -e "${PQ_ROOT}" ]] && echo created || echo absent)" "0:2:absent"
+check "a server without the files is fine, and gets none" "$(run_pq_upgrade):$([[ -e "${PQ_ROOT}" ]] && echo created || echo absent)" "0:3:absent"
 
 echo "migrate_nginx_key_exchange_p384"
 P384_ROOT="${WORK}/p384"

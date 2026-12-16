@@ -20,10 +20,8 @@ echo "----------------------------------------------------------"
 echo "${BOLD}Nginx Admin Authentication:${NORMAL}"
 echo "----------------------------------------------------------"
 
-# Set Restricted Access Password
-# The file is replaced, not appended to: nginx uses the first line that names the user, so
-# an appended line would leave an older password in force.
-printf "%s:%s\n" "${ADMIN_CONTROL_PANEL_USERNAME}" "$(openssl passwd -apr1 "${ADMIN_CONTROL_PANEL_PASSWORD}")" > /etc/nginx/restricted-access/.htpasswd
+# Set Restricted Access Password (write_admin_login replaces the file; every update writes it again)
+write_admin_login || exit 1
 
 echo "The admin site (control panel and admin tools) asks for this login:"
 echo "  Username: ${ADMIN_CONTROL_PANEL_USERNAME}"

@@ -4,6 +4,25 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-15
+
+### 🔒 SECURITY
+
+- **A hacked site can no longer get EngineScript, running as root, to read or overwrite files outside the site:** every site's PHP runs as www-data, which owns the site files and the admin tools, so a hacked plugin could put a link in place of a file that root then copied or edited. Through such a link, root could copy a root-only file (such as the install options, with the MariaDB root password and the Cloudflare API key) where the site could read it, or overwrite a system file. These steps now read and write those files as www-data, which reaches only what the site could already reach:
+  - updating phpMyAdmin (its `config.inc.php`)
+  - switching the PHP version, and rolling a failed switch back (phpSysInfo's `phpsysinfo.ini`)
+  - changing a site's database password from the Database Tools menu, and putting the old one back when the change fails (the site's `wp-config.php`)
+- **The WP-CLI update no longer keeps Composer's settings in `/tmp`:** WP-CLI installs and updates its packages through Composer, as root. Composer's settings folder was a fixed name in `/tmp`, where a site's PHP could create it first, after a reboot empties `/tmp`, and steer where root's Composer gets packages. It is now `/var/lib/enginescript/composer`, which only root can open.
+- **Import Domain refuses archives it could not unpack safely:** an archive whose files part holds a device, a named pipe, or a hard link is refused, and the archive's file owners and modes (setuid included) are no longer kept: the files belong to www-data with plain modes, as every site's do. A table prefix read from the database dump must be one WordPress accepts (letters, digits, and underscores); before, characters such as `|` reached a command that root runs.
+- **The admin site's login must be set, and a changed password now takes effect:**
+  - The install no longer accepts `PLACEHOLDER` (the template's value, which anyone can look up) for `ADMIN_CONTROL_PANEL_USERNAME` or `ADMIN_CONTROL_PANEL_PASSWORD`. Before, it put that login on the admin site and its staging copies.
+  - The EngineScript update now writes the admin login from the options file, so a password you change with `es.config` takes effect at the next update (`es.update` or the daily maintenance), and the old one stops working. Before, only the install wrote it, and a changed password never reached the server.
+  - **If your server's admin login is still `PLACEHOLDER`:** set `ADMIN_CONTROL_PANEL_USERNAME` and `ADMIN_CONTROL_PANEL_PASSWORD` with `es.config`, then run `es.update`. Until then, the update warns that the admin site accepts the template's login.
+
+### 🐛 FIXES
+
+- **The post-quantum key exchange upgrade no longer fails on servers that already have the P-384 setting:** on a server whose Nginx update wrote the current key exchange files before that one-time upgrade ran, the update reported "These one-time upgrades did not finish" for it on every run, because it did not recognize the newer setting. It now counts the newer setting as done, and still adds the key exchange to the access log when that is missing.
+
 ## 2026-12-08
 
 ### 🔒 SECURITY

@@ -49,7 +49,9 @@ password_works() {
 
 roll_back() {
   echo "Error: $1 Putting the old password back..." >&2
-  cp -p "${WP_CONFIG_BACKUP}" "${WP_CONFIG}"
+  # wp-config.php is written back as www-data: the site's code runs during the change, and it can
+  # put a link in place of the file, which a root copy would follow to a root-owned file
+  write_as_www_data "${WP_CONFIG}" < "${WP_CONFIG_BACKUP}" && run_as_www_data chmod 600 "${WP_CONFIG}"
   cp -p "${CREDENTIALS_BACKUP}" "${CREDENTIALS}"
   if set_mariadb_password "${PSWD}" && password_works "${PSWD}"; then
     echo "The old password is back in place; ${DOMAIN} works as before." >&2
@@ -85,7 +87,9 @@ fi
 NEW_PASSWORD="$(es_random 32)"
 validate_install_credentials "${USR}" "${NEW_PASSWORD}" "${DOMAIN}" || exit 1
 
-if ! cp -p "${WP_CONFIG}" "${WP_CONFIG_BACKUP}" || ! cp -p "${CREDENTIALS}" "${CREDENTIALS_BACKUP}"; then
+# The backups are root's only. wp-config.php is read as www-data, which owns it (read_as_www_data).
+if ! (umask 077 && read_as_www_data "${WP_CONFIG}" > "${WP_CONFIG_BACKUP}") \
+  || ! cp -p "${CREDENTIALS}" "${CREDENTIALS_BACKUP}"; then
   rm -f "${WP_CONFIG_BACKUP}" "${CREDENTIALS_BACKUP}"
   echo "Error: Could not back up ${WP_CONFIG} and ${CREDENTIALS}, so nothing was changed." >&2
   exit 1

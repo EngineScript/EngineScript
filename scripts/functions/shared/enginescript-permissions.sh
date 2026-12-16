@@ -25,6 +25,23 @@ function run_as_www_data() {
 
 
 # ----------------------------------------------------------------
+# Read or write one file in a folder that www-data owns, as www-data
+#
+# www-data can put a symlink in place of any file in its folders. Root reading or writing such a
+# path would follow the link to a root-only file; www-data can reach only what it could already.
+# Both run from /, which www-data can enter. Return the status of cat or tee.
+# Usage: read_as_www_data <file> > <copy>
+#        write_as_www_data <file> < <content>
+function read_as_www_data() {
+    (cd / && run_as_www_data cat -- "$1")
+}
+
+function write_as_www_data() {
+    (cd / && run_as_www_data tee -- "$1" > /dev/null)
+}
+
+
+# ----------------------------------------------------------------
 # Give a folder to www-data, with directories at 755 and files at 644
 #
 # www-data can swap any file in the folder for a symlink while find runs, and chmod follows

@@ -463,18 +463,21 @@ MAP
 #
 # When a key exchange line is not EngineScript's own, or Nginx's test fails, every file stays as
 # it was and the upgrade fails, so it runs again on the next update; the next Nginx update writes
-# EngineScript's files (nginx-misc.sh), and the upgrade then finds the change in place.
+# EngineScript's files (nginx-misc.sh), and the upgrade then finds the change in place. A line
+# that already has the later list of migrate_nginx_key_exchange_p384, which the current files ship,
+# is in place too: the "/" preference is part of it.
 function migrate_nginx_pq_preference() {
     local root="${ES_NGINX_ROOT:-/etc/nginx}" file
     local shared="${root}/ssl/sslshared.conf" default_server="${root}/admin/admin.localhost.conf" conf="${root}/nginx.conf"
     local old='X25519MLKEM768:X25519:P-256:P-384' new='X25519MLKEM768/X25519:P-256:P-384'
+    local later='X25519MLKEM768/P-384/X25519'
     # shellcheck disable=SC2016  # Nginx variables, matched as text
     local old_log="  '\$ssl_protocol \$ssl_cipher';" new_log="  '\$ssl_protocol \$ssl_cipher \$ssl_curve';"
     local -a changed=()
 
     [[ -f "${shared}" && -f "${default_server}" ]] || return 0
     for file in "${shared}" "${default_server}"; do
-        if grep -qE "^[[:space:]]*ssl_ecdh_curve ${new};$" "${file}"; then
+        if grep -qE "^[[:space:]]*ssl_ecdh_curve (${new}|${later});$" "${file}"; then
             continue
         fi
         if [[ "$(grep -cE "^[[:space:]]*ssl_ecdh_curve ${old};$" "${file}")" != "1" ]]; then

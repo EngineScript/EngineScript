@@ -113,6 +113,8 @@ validate_not_placeholder "PHPMYADMIN_USERNAME" "$PHPMYADMIN_USERNAME"
 validate_not_placeholder "PHPMYADMIN_PASSWORD" "$PHPMYADMIN_PASSWORD"
 validate_not_placeholder "FILEMANAGER_USERNAME" "$FILEMANAGER_USERNAME"
 validate_not_placeholder "FILEMANAGER_PASSWORD" "$FILEMANAGER_PASSWORD"
+validate_not_placeholder "ADMIN_CONTROL_PANEL_USERNAME" "$ADMIN_CONTROL_PANEL_USERNAME"
+validate_not_placeholder "ADMIN_CONTROL_PANEL_PASSWORD" "$ADMIN_CONTROL_PANEL_PASSWORD"
 validate_not_placeholder "WP_ADMIN_EMAIL" "$WP_ADMIN_EMAIL" "WP_ADMIN_EMAIL is set to PLACEHOLDER. EngineScript requires this to be set to a unique value.\nPlease return to the config file with the ${BOLD}es.config${NORMAL} command and change WP_ADMIN_EMAIL to a real email address."
 
 # Check/fix WordPress Recovery Email
