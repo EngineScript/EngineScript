@@ -14,33 +14,22 @@ source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh 
 #----------------------------------------------------------------------------------
 # Start Main Script
 
+# Root's WP-CLI commands run from /: WP-CLI loads the wp-cli.yml of the current folder
+cd / || exit 1
+
 # WP-CLI: the release in WP_CLI_VER, with its signature checked (install_wp_cli_release)
 install_wp_cli_release /usr/local/bin/wp || exit 1
-WP_CLI_BIN="/usr/local/bin/wp"
-
-# The packages add commands; WP-CLI works without them, so a package that fails to install (for
-# example one not yet updated for a new WP-CLI) is reported and the install goes on.
-# WP-CLI shows Composer's whole dependency resolution, so that output is shown only on a failure.
-install_wp_cli_package() {
-    local package="$1" output
-
-    if ! output="$("${WP_CLI_BIN}" package install "${package}" --allow-root 2>&1)"; then
-        echo "${output}" >&2
-        echo "Warning: Failed to install WP-CLI package ${package}. WP-CLI works without it; install it later with: wp package install ${package} --allow-root" >&2
-        return 1
-    fi
-    echo "Installed WP-CLI package ${package}"
-}
 
 mkdir -p ~/.wp-cli/cache
 chown -R www-data:www-data ~/.wp-cli/cache
 chmod 775 ~/.wp-cli/cache
 
-# Install WP-CLI Extensions
-# @stable lets Composer pick the newest release that works with the installed WP-CLI.
+# WP-CLI's packages (wp_launch_check and doctor-command), in the folder www-data can read
+# (wp_cli_packages_dir). WP-CLI works without them, so a package that fails to install (for
+# example one not yet updated for a new WP-CLI) is reported and the install goes on; the daily
+# WP-CLI update tries it again.
 configure_wp_cli_package_fetching || exit 1
-install_wp_cli_package "pantheon-systems/wp_launch_check:@stable"
-install_wp_cli_package "wp-cli/doctor-command:@stable"
+install_wp_cli_packages || true
 
 echo ""
 echo ""

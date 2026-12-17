@@ -5,10 +5,13 @@
 # write_admin_login must refuse the template's PLACEHOLDER login, write a login Nginx accepts,
 # leave the file alone when it already holds that login, and replace it when the password changes.
 # configure_wp_cli_package_fetching must keep Composer's home in a folder only root can open and
-# refuse a home or config.json that is a symbolic link. run_as_www_data must give the command a
-# new environment, without root's exported values such as the Cloudflare key. read_as_www_data and
-# write_as_www_data must reach the file only through run_as_www_data. chown, runuser, getent, and
-# later run_as_www_data are stand-ins, so the test runs without root. Needs openssl and php.
+# refuse a home or config.json that is a symbolic link. WP-CLI's packages must be in a folder
+# everyone can read, installed from / so that no site's wp-cli.yml is loaded; only the WP-CLI
+# release and package steps may run WP-CLI as root, and the doctor scan runs as www-data.
+# run_as_www_data must give the command a new environment, without root's exported values such as
+# the Cloudflare key. read_as_www_data and write_as_www_data must reach the file only through
+# run_as_www_data. chown, WP-CLI, runuser, getent, and later run_as_www_data are stand-ins, so the
+# test runs without root. Needs openssl and php.
 
 # shellcheck disable=SC2034  # ADMIN_CONTROL_PANEL_* are read by write_admin_login (enginescript-common.sh)
 set -euo pipefail
@@ -116,6 +119,7 @@ check "a server already on the PLACEHOLDER login is warned" \
 
 echo "Composer's home for WP-CLI packages (configure_wp_cli_package_fetching)"
 export ES_COMPOSER_HOME="${WORK}/lib/composer"
+export ES_WP_CLI_PACKAGES_DIR="${WORK}/share/wp-cli/packages"
 unset GIT_CONFIG_COUNT
 holds "the home is set up" configure_wp_cli_package_fetching
 configure_wp_cli_package_fetching > /dev/null 2>&1
@@ -143,6 +147,62 @@ ln -s "${WORK}/planted.json" "${ES_COMPOSER_HOME}/config.json"
 lacks "a config.json that is a symbolic link is refused" configure_wp_cli_package_fetching
 check "and the file it points to is not changed" "$(cat "${WORK}/planted.json")" \
   '{"repositories":[{"type":"composer","url":"http://attacker.example"}]}'
+
+echo "WP-CLI's shared packages folder (configure_wp_cli_package_fetching, install_wp_cli_packages)"
+ES_COMPOSER_HOME="${WORK}/lib/composer"
+rm -rf "${WORK}/share"
+umask 077
+configure_wp_cli_package_fetching > /dev/null 2>&1
+check "WP-CLI is pointed at it" "${WP_CLI_PACKAGES_DIR}" "${ES_WP_CLI_PACKAGES_DIR}"
+check "everyone can open it and the folder above it, whatever the umask" \
+  "$(stat -c %a "${ES_WP_CLI_PACKAGES_DIR}") $(stat -c %a "${WORK}/share/wp-cli")" "755 755"
+umask 022
+# A stand-in for WP-CLI: it logs the folder it runs in and its arguments, and installs a package
+# by making its vendor folder, with a file only its owner can read (as a umask of 077 leaves it).
+# A package named fail/... fails.
+cat > "${WORK}/wp" << 'STUB'
+#!/usr/bin/env bash
+echo "$(pwd) $*" >> "${WP_LOG}"
+[[ "$1 $2" == "package install" ]] || exit 0
+package="${3%%:*}"
+[[ "${package}" == fail/* ]] && { echo "Composer could not resolve ${package}"; exit 1; }
+mkdir -p "${WP_CLI_PACKAGES_DIR}/vendor/${package}"
+( umask 077 && echo '<?php' > "${WP_CLI_PACKAGES_DIR}/vendor/${package}/command.php" )
+STUB
+chmod 755 "${WORK}/wp"
+export WP_CLI_BIN="${WORK}/wp" WP_LOG="${WORK}/wp.log"
+mkdir -p "${WORK}/site/html"
+status=0
+(cd "${WORK}/site/html" && install_wp_cli_packages > /dev/null 2>&1) || status=$?
+check "both packages are installed, from / and not the current folder, as root" "${status}:$(cat "${WP_LOG}")" \
+  "0:/ package install pantheon-systems/wp_launch_check:@stable --allow-root
+/ package install wp-cli/doctor-command:@stable --allow-root"
+check "and everyone can read their files" \
+  "$(stat -c %a "${ES_WP_CLI_PACKAGES_DIR}/vendor/wp-cli/doctor-command/command.php")" "644"
+: > "${WP_LOG}"
+install_wp_cli_packages > /dev/null 2>&1
+check "installed packages are not installed again" "$(cat "${WP_LOG}")" ""
+lacks "a package that fails is reported in the status" install_wp_cli_package "fail/package" "@stable"
+check "with Composer's output" "$(install_wp_cli_package "fail/package" "@stable" 2>&1 | head -n 1)" \
+  "Composer could not resolve fail/package"
+rm -rf "${ES_WP_CLI_PACKAGES_DIR}"
+ln -s "${WORK}/planted-home" "${ES_WP_CLI_PACKAGES_DIR}"
+lacks "a packages folder that is a symbolic link is refused" configure_wp_cli_package_fetching
+rm -f "${ES_WP_CLI_PACKAGES_DIR}"
+: > "${ES_WP_CLI_PACKAGES_DIR}"
+lacks "a packages folder that is a file is refused" configure_wp_cli_package_fetching
+rm -f "${ES_WP_CLI_PACKAGES_DIR}"
+unset WP_CLI_BIN WP_LOG
+
+echo "Root runs no site code through WP-CLI"
+# --allow-root is left only where root manages WP-CLI itself, from /
+ALLOW_ROOT="$(grep -rlF --include='*.sh' -e '--allow-root' "${REPO_ROOT}/scripts" | grep -v '/scripts/ci/' | sed "s|${REPO_ROOT}/||" | sort | tr '\n' ' ')"
+check "only the WP-CLI release and package steps use --allow-root" "${ALLOW_ROOT}" \
+  "scripts/functions/shared/enginescript-common.sh scripts/update/wp-cli-update.sh "
+check "the doctor scan runs as www-data, with the shared packages folder" \
+  "$(grep -c '^run_as_www_data env WP_CLI_PACKAGES_DIR="${WP_CLI_PACKAGES_DIR}" wp doctor check --all$' "${REPO_ROOT}/scripts/functions/security/wp-cli-doctor.sh")" "1"
+check "the WP-CLI install and update run from /" \
+  "$(grep -lx 'cd / || exit 1' "${REPO_ROOT}/scripts/install/wp-cli/wp-cli-install.sh" "${REPO_ROOT}/scripts/update/wp-cli-update.sh" | wc -l | tr -d ' ')" "2"
 
 echo "The environment www-data commands get (run_as_www_data)"
 # The stand-ins print what runuser would run, one argument per line, and www-data's passwd entry

@@ -15,7 +15,7 @@ source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh 
 # Start Main Script
 
 echo "ClamAV is running. The scan may take a long time; stand by for results."
-clamscan --infected --recursive --leave-temps --scan-archive=no --exclude-dir="^/sys" --exclude-dir="^/tmp" --exclude-dir="^/root/.wp-cli/packages/vendor/pantheon-systems/" --exclude-dir="^/usr/local/maldetect" --exclude-dir="^var/lib/clamav" --exclude-dir="^/usr/local/src" /
+clamscan --infected --recursive --leave-temps --scan-archive=no --exclude-dir="^/sys" --exclude-dir="^/tmp" --exclude-dir="^/usr/local/share/wp-cli/packages/vendor/pantheon-systems/" --exclude-dir="^/usr/local/maldetect" --exclude-dir="^var/lib/clamav" --exclude-dir="^/usr/local/src" /
 
 # Ask user to acknowledge that the scan has completed before moving on
 pause
