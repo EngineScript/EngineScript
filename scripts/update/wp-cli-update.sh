@@ -14,7 +14,9 @@ source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh 
 #----------------------------------------------------------------------------------
 # Start Main Script
 
-#----------------------------------------------------------------------------
+# Root's WP-CLI commands run from /: WP-CLI loads the wp-cli.yml of the current folder, and a
+# site's folder holds one that the site can write
+cd / || exit 1
 
 # Update WP-CLI
 WP_CLI_BIN="/usr/local/bin/wp"
@@ -41,18 +43,13 @@ elif ! install_wp_cli_release "${WP_CLI_BIN}" 2>> "${ES_STEP_ERROR_LOG}"; then
     exit 1
 fi
 
-# Older installs pinned doctor-command to 2.3.1, which "package update" never moves past.
-# Installing it again with @stable lifts the pin, as the install now does.
-WP_CLI_PACKAGES_JSON="$("${WP_CLI_BIN}" package path --allow-root 2> /dev/null)/composer.json"
-if grep -qE '"wp-cli\\?/doctor-command"[[:space:]]*:[[:space:]]*"[0-9]' "${WP_CLI_PACKAGES_JSON}" 2> /dev/null; then
-    "${WP_CLI_BIN}" package install "wp-cli/doctor-command:@stable" --allow-root 2>> "${ES_STEP_ERROR_LOG}" \
-        || echo "Warning: Failed to move WP-CLI package wp-cli/doctor-command to @stable." >&2
-fi
-
-# The packages add commands; WP-CLI works without them, so a package update failure is only reported
+# The packages add commands; WP-CLI works without them, so a package that fails to install or
+# update is only reported. A missing one is installed (in the shared folder, wp_cli_packages_dir).
+install_wp_cli_packages 2>> "${ES_STEP_ERROR_LOG}" || true
 if ! "${WP_CLI_BIN}" package update --allow-root --no-interaction 2>> "${ES_STEP_ERROR_LOG}"; then
     echo "Warning: Updating the WP-CLI packages failed; WP-CLI itself is up to date. See /var/log/EngineScript/install-error-log.log for details." >&2
 fi
+share_wp_cli_packages
 set_install_state "WP_CLI" "1"
 print_last_errors
 debug_pause "WP-CLI Update"

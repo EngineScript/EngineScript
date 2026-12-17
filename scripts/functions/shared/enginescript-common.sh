@@ -1026,7 +1026,7 @@ function install_wp_cli_release() {
         || ! gpgv --homedir "${work}" --keyring "${work}/key.gpg" "${work}/wp-cli.phar.asc" "${work}/wp-cli.phar" > /dev/null 2>&1; then
         echo "Error: the signature of WP-CLI ${version} is not good for the WP-CLI release key; WP-CLI was not changed." >&2
         status=1
-    elif ! reported="$(php "${work}/wp-cli.phar" cli version --allow-root 2> /dev/null)" \
+    elif ! reported="$(cd / && php "${work}/wp-cli.phar" cli version --allow-root 2> /dev/null)" \
         || [[ "${reported}" != "WP-CLI ${version}" ]]; then
         echo "Error: the downloaded WP-CLI reports \"${reported}\", not WP-CLI ${version}; WP-CLI was not changed." >&2
         status=1
@@ -1098,9 +1098,13 @@ function write_admin_login() {
 # fixed name in /tmp, where any user, a site's PHP included, could make that folder first and write
 # the config that root's Composer then reads. A home that is a link or not owned by root is
 # refused. Git gets the same HTTPS rewrites. ES_COMPOSER_HOME overrides the folder for tests.
+#
+# WP-CLI is also pointed at the shared packages folder (wp_cli_packages_dir), which is set up
+# here with the same checks: root owns it, and everyone can read it.
 # Usage: configure_wp_cli_package_fetching
 function configure_wp_cli_package_fetching() {
-    local home="${ES_COMPOSER_HOME:-/var/lib/enginescript/composer}"
+    local home="${ES_COMPOSER_HOME:-/var/lib/enginescript/composer}" packages
+    packages="$(wp_cli_packages_dir)"
 
     if [[ -L "${home}" ]] || { [[ -e "${home}" ]] && [[ ! -d "${home}" || "$(stat -c %u "${home}")" != "$(id -u)" ]]; }; then
         echo "Error: ${home} is not a folder owned by $(id -un); Composer was not set up." >&2
@@ -1108,8 +1112,15 @@ function configure_wp_cli_package_fetching() {
     fi
     mkdir -p "${home}" && chmod 700 "${home}" \
         || { echo "Error: Failed to create Composer home at ${home}" >&2; return 1; }
+    if [[ -L "${packages}" ]] || { [[ -e "${packages}" ]] && [[ ! -d "${packages}" || "$(stat -c %u "${packages}")" != "$(id -u)" ]]; }; then
+        echo "Error: ${packages} is not a folder owned by $(id -un); WP-CLI's packages were not set up." >&2
+        return 1
+    fi
+    install -d -m 755 "$(dirname "${packages}")" "${packages}" \
+        || { echo "Error: Failed to create WP-CLI's packages folder at ${packages}" >&2; return 1; }
     export COMPOSER_ALLOW_SUPERUSER=1
     export COMPOSER_HOME="${home}"
+    export WP_CLI_PACKAGES_DIR="${packages}"
 
     # shellcheck disable=SC2016  # PHP code: its $ variables are PHP's, not the shell's
     php -r '
@@ -1154,6 +1165,59 @@ function configure_wp_cli_package_fetching() {
     local next_git_config=$((git_config_count + 1))
     export "GIT_CONFIG_KEY_${next_git_config}=url.https://github.com/.insteadOf"
     export "GIT_CONFIG_VALUE_${next_git_config}=ssh://git@github.com/"
+}
+
+
+# ----------------------------------------------------------------
+# WP-CLI's packages: the commands EngineScript adds to WP-CLI
+#
+# They are in a folder root owns and everyone can read, so the doctor scan (wp-cli-doctor.sh) can
+# run them as www-data, and no site can change their code. Root installs and updates them there,
+# after configure_wp_cli_package_fetching. Root's WP-CLI commands run from / (cd /): WP-CLI loads
+# the wp-cli.yml it finds in the current folder or above it, and a site's folder holds one that
+# the site can write. ES_WP_CLI_PACKAGES_DIR overrides the folder for tests.
+WP_CLI_PACKAGES=("pantheon-systems/wp_launch_check" "wp-cli/doctor-command")
+
+# Usage: wp_cli_packages_dir
+function wp_cli_packages_dir() {
+    echo "${ES_WP_CLI_PACKAGES_DIR:-/usr/local/share/wp-cli/packages}"
+}
+
+# Usage: install_wp_cli_package <package> <version constraint>
+# Install one package into WP_CLI_PACKAGES_DIR, unless it is there already. WP-CLI shows Composer's
+# whole dependency resolution, so that output is shown only on a failure. WP_CLI_BIN overrides
+# the wp command.
+function install_wp_cli_package() {
+    local package="$1" constraint="$2" output
+    if [[ -d "${WP_CLI_PACKAGES_DIR:?}/vendor/${package}" ]]; then
+        return 0
+    fi
+    if ! output="$(cd / && "${WP_CLI_BIN:-/usr/local/bin/wp}" package install "${package}:${constraint}" --allow-root 2>&1)"; then
+        echo "${output}" >&2
+        echo "Warning: Failed to install WP-CLI package ${package}. WP-CLI works without it; the next WP-CLI update tries again." >&2
+        return 1
+    fi
+    echo "Installed WP-CLI package ${package}"
+}
+
+# Usage: install_wp_cli_packages
+# Install each of WP_CLI_PACKAGES that is missing (@stable: Composer picks the newest release
+# that works with the installed WP-CLI). Returns non-zero when one failed; WP-CLI works without
+# them.
+function install_wp_cli_packages() {
+    local package status=0
+    for package in "${WP_CLI_PACKAGES[@]}"; do
+        install_wp_cli_package "${package}" "@stable" || status=1
+    done
+    share_wp_cli_packages || status=1
+    return "${status}"
+}
+
+# Usage: share_wp_cli_packages
+# Let everyone read the packages folder (www-data runs the packages' code), whatever umask
+# Composer wrote it with
+function share_wp_cli_packages() {
+    chmod -R u+rwX,go=rX "${WP_CLI_PACKAGES_DIR:?}"
 }
 
 

@@ -1563,6 +1563,49 @@ check "a key that is not Redis's fails the upgrade, so the next update tries aga
 unset -f make_key run_key_install
 unset ES_REDIS_KEYRING ES_REDIS_KEY_FILE ES_APT_SOURCES_DIR ES_APT_ETC
 
+echo "migrate_wp_cli_packages_shared"
+export ES_COMPOSER_HOME="${WORK}/composer" ES_WP_CLI_PACKAGES_DIR="${WORK}/share/wp-cli/packages"
+export ES_OLD_WP_CLI_PACKAGES_DIR="${WORK}/root/.wp-cli/packages" WP_LOG="${WORK}/wp.log"
+# A stand-in for WP-CLI: it logs its arguments and installs a package by making its vendor folder;
+# a package named fail/... fails
+cat > "${WORK}/wp" << 'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "${WP_LOG}"
+package="${3%%:*}"
+[[ "${package}" == fail/* ]] && exit 1
+mkdir -p "${WP_CLI_PACKAGES_DIR}/vendor/${package}"
+STUB
+chmod 755 "${WORK}/wp"
+export WP_CLI_BIN="${WORK}/wp"
+mkdir -p "${ES_OLD_WP_CLI_PACKAGES_DIR}"
+# An older install's folder: doctor-command pinned, a package the admin added, and entries that
+# are not plain Composer names or constraints
+cat > "${ES_OLD_WP_CLI_PACKAGES_DIR}/composer.json" << 'JSON'
+{"require": {"wp-cli/doctor-command": "2.3.1", "pantheon-systems/wp_launch_check": "^0.6",
+  "admin/extra-command": ">=1.0 <2.0", "wp-cli/wp-cli": "*", "bad name/x": "1", "bad/constraint": "1; rm -rf /"}}
+JSON
+check "the old folder's requirements are read, without what is not a plain name or constraint" \
+  "$(wp_cli_package_requirements "${ES_OLD_WP_CLI_PACKAGES_DIR}/composer.json" | tr '\n' ';')" \
+  "wp-cli/doctor-command 2.3.1;pantheon-systems/wp_launch_check ^0.6;admin/extra-command >=1.0 <2.0;"
+status=0
+(cd "${WORK}" && migrate_wp_cli_packages_shared > /dev/null 2>&1) || status=$?
+check "EngineScript's packages are installed at @stable and the admin's own with its constraint" "${status}:$(tr '\n' ';' < "${WP_LOG}")" \
+  "0:package install pantheon-systems/wp_launch_check:@stable --allow-root;package install wp-cli/doctor-command:@stable --allow-root;package install admin/extra-command:>=1.0 <2.0 --allow-root;"
+check "the old folder is removed once all are in" "$(test -e "${ES_OLD_WP_CLI_PACKAGES_DIR}" && echo kept || echo removed)" "removed"
+check "the shared folder can be read by everyone" "$(stat -c %a "${ES_WP_CLI_PACKAGES_DIR}")" "755"
+check "Composer's settings stay in the upgrade" "${COMPOSER_HOME:-unset}:${WP_CLI_PACKAGES_DIR:-unset}" "unset:unset"
+: > "${WP_LOG}"
+status=0
+migrate_wp_cli_packages_shared > /dev/null 2>&1 || status=$?
+check "a server without the old folder: nothing is installed again" "${status}:$(cat "${WP_LOG}")" "0:"
+mkdir -p "${ES_OLD_WP_CLI_PACKAGES_DIR}"
+printf '{"require": {"fail/package": "^1.0"}}\n' > "${ES_OLD_WP_CLI_PACKAGES_DIR}/composer.json"
+status=0
+migrate_wp_cli_packages_shared > /dev/null 2>&1 || status=$?
+check "a package that fails keeps the old folder, and the next update tries again" \
+  "${status}:$(test -e "${ES_OLD_WP_CLI_PACKAGES_DIR}/composer.json" && echo kept || echo removed)" "1:kept"
+unset ES_COMPOSER_HOME ES_WP_CLI_PACKAGES_DIR ES_OLD_WP_CLI_PACKAGES_DIR WP_LOG WP_CLI_BIN
+
 echo "forget_upgrade_done"
 record_upgrade_done es_test_forget
 record_upgrade_done es_test_forget_keep

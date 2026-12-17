@@ -1581,3 +1581,52 @@ function migrate_redis_apt_key() {
     done
     return 0
 }
+
+
+# ----------------------------------------------------------------
+# WP-CLI: its packages in the shared folder
+#
+# WP-CLI's packages (the doctor and launchcheck commands) were in /root/.wp-cli/packages, which
+# only root can read, so the doctor scan ran as root and loaded the site's WordPress, plugins, and
+# wp-cli.yml as root. They are now in a folder root owns and everyone can read
+# (wp_cli_packages_dir), and the scan runs as www-data. This installs EngineScript's packages
+# there, and any other package the old folder's composer.json asks for, with the same version
+# constraint. Once all of them are in, the old folder is removed; when one fails, it is kept, and
+# the upgrade runs again on the next update. ES_OLD_WP_CLI_PACKAGES_DIR overrides the old folder
+# (for tests).
+function migrate_wp_cli_packages_shared() {
+    local old="${ES_OLD_WP_CLI_PACKAGES_DIR:-/root/.wp-cli/packages}"
+    # In a subshell, so Composer's settings (configure_wp_cli_package_fetching) stay in it
+    (
+        package="" constraint="" status=0
+        configure_wp_cli_package_fetching || exit 1
+        echo "WP-CLI: installing its packages in ${WP_CLI_PACKAGES_DIR}, so the doctor scan can run as www-data..."
+        install_wp_cli_packages || status=1
+        while read -r package constraint; do
+            [[ " ${WP_CLI_PACKAGES[*]} " == *" ${package} "* ]] && continue
+            install_wp_cli_package "${package}" "${constraint}" || status=1
+        done < <(wp_cli_package_requirements "${old}/composer.json")
+        share_wp_cli_packages || status=1
+        exit "${status}"
+    ) || return 1
+    rm -rf -- "${old}"
+}
+
+# Usage: wp_cli_package_requirements <composer.json>
+# The packages a WP-CLI packages folder's composer.json asks for, one "<name> <constraint>" a
+# line. Names and constraints that are not Composer's plain forms are left out. Prints nothing
+# when the file does not exist.
+function wp_cli_package_requirements() {
+    [[ -f "$1" ]] || return 0
+    # shellcheck disable=SC2016  # PHP code: its $ variables are PHP's, not the shell's
+    php -r '
+        $config = json_decode((string) file_get_contents($argv[1]), true);
+        foreach ((is_array($config) && is_array($config["require"] ?? null)) ? $config["require"] : [] as $name => $constraint) {
+            if (is_string($name) && is_string($constraint) && $name !== "wp-cli/wp-cli"
+                && preg_match("#^[a-z0-9_.-]+/[a-z0-9_.-]+$#", $name)
+                && preg_match("#^[A-Za-z0-9@.*^~<>=|, -]+$#", $constraint)) {
+                echo $name, " ", $constraint, "\n";
+            }
+        }
+    ' "$1"
+}
