@@ -29,11 +29,7 @@ if [[ ! -x /root/.acme.sh/acme.sh ]]; then
     exit 1
 fi
 
-# Cloudflare Keys
-export CF_Key="${CF_GLOBAL_API_KEY}"
-export CF_Email="${CF_ACCOUNT_EMAIL}"
-
-# Register ZeroSSL
+# Register ZeroSSL (the Cloudflare key is given to each certificate's issue, create_ssl_certificate)
 # Use the user's Cloudflare email address so they have fewer fields to fill out in the options file.
 /root/.acme.sh/acme.sh --register-account -m "${CF_ACCOUNT_EMAIL}"
 

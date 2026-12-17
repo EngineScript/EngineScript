@@ -18,9 +18,19 @@
 # Site files belong to www-data, so a hacked plugin can change them. Anything that runs those
 # files (WP-CLI loads wp-config.php and every plugin) or parses them (image tools) must run as
 # www-data on a schedule: as root, it would hand the plugin the whole server.
+# The command gets a new environment: PATH, www-data's HOME, and the locale, terminal, time zone,
+# and proxy settings, nothing else. runuser alone passes root's whole environment, where a
+# plugin's getenv(), or any www-data process through /proc, would read whatever root exported.
 # Usage: run_as_www_data <command> [arguments]
 function run_as_www_data() {
-    runuser -u www-data -- "$@"
+    local name home
+    local -a keep=()
+
+    for name in LANG LC_ALL TERM TZ http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
+        [[ -n "${!name:-}" ]] && keep+=("${name}=${!name}")
+    done
+    home="$(getent passwd www-data | cut -d: -f6)"
+    runuser -u www-data -- env -i PATH="${PATH}" HOME="${home:-/var/www}" "${keep[@]}" "$@"
 }
 
 

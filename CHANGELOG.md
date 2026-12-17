@@ -4,6 +4,13 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-17
+
+### 🔒 SECURITY
+
+- **The Cloudflare API key no longer reaches your sites' code:** when Create Domain or Import Domain set up Cloudflare, they put your Cloudflare Global API key and account email in the environment of every command that followed, including WP-CLI, which runs as www-data and loads the site's plugins. A plugin in an imported site (one hacked on its old host, say), or any hacked site on the server, could read the key, which controls your whole Cloudflare account: the DNS of every domain in it, Authenticated Origin Pulls, and certificates. The key now goes only to acme.sh, for the certificate. Commands run as www-data (WP-CLI, image tools, the daily checks) also start from a new environment now, with only the path, home folder, locale, and proxy settings, so nothing else root has set reaches site code either.
+  - **If you imported or created a site with Cloudflare configuration while another site on the server might have been hacked, or imported a site you do not fully trust:** create a new Global API key in Cloudflare (My Profile > API Tokens > Global API Key > Change), put it in `CF_GLOBAL_API_KEY` with `es.config`, and replace the value of `SAVED_CF_Key` in `/root/.acme.sh/account.conf` with it, so certificate renewals keep working. The old key stops working when you change it.
+
 ## 2026-12-15
 
 ### 🔒 SECURITY

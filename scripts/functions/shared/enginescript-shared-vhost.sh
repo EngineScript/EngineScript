@@ -272,7 +272,11 @@ create_ssl_certificate() {
   # An ECDSA P-384 key, the size Chrome, Let's Encrypt, and ZeroSSL recommend for a site's own key.
   # --always-force-new-domain-key gives each renewal a new key; without it acme.sh keeps the same
   # private key for as long as the site exists.
-  if ! /root/.acme.sh/acme.sh --issue --force --dns dns_cf --server zerossl -d "${DOMAIN}" -d "admin.${DOMAIN}" -d "*.${DOMAIN}" \
+  # acme.sh's Cloudflare DNS plugin (dns_cf) reads the account key from CF_Key and CF_Email, given
+  # to this command only: exported, they would reach every later command, including WP-CLI as
+  # www-data, where the site's plugins run.
+  if ! CF_Key="${CF_GLOBAL_API_KEY}" CF_Email="${CF_ACCOUNT_EMAIL}" \
+      /root/.acme.sh/acme.sh --issue --force --dns dns_cf --server zerossl -d "${DOMAIN}" -d "admin.${DOMAIN}" -d "*.${DOMAIN}" \
       -k ec-384 --always-force-new-domain-key; then
     echo "Error: acme.sh could not issue a certificate for ${DOMAIN} (see its output above)." >&2
     return 1
@@ -374,10 +378,6 @@ configure_cloudflare_settings() {
 
   # Only continue with Cloudflare configuration if the user chose to proceed
   if [[ "$CF_CHOICE" == "y" ]]; then
-    # Cloudflare Keys
-    export CF_Key="${CF_GLOBAL_API_KEY}"
-    export CF_Email="${CF_ACCOUNT_EMAIL}"
-
     # Each change prints one line (cf_apply in enginescript-cloudflare.sh); failures are counted
     # in CF_FAILED
     CF_FAILED=0

@@ -5,9 +5,10 @@
 # write_admin_login must refuse the template's PLACEHOLDER login, write a login Nginx accepts,
 # leave the file alone when it already holds that login, and replace it when the password changes.
 # configure_wp_cli_package_fetching must keep Composer's home in a folder only root can open and
-# refuse a home or config.json that is a symbolic link. read_as_www_data and write_as_www_data
-# must reach the file only through run_as_www_data. chown and run_as_www_data are stand-ins, so the
-# test runs without root. Needs openssl and php.
+# refuse a home or config.json that is a symbolic link. run_as_www_data must give the command a
+# new environment, without root's exported values such as the Cloudflare key. read_as_www_data and
+# write_as_www_data must reach the file only through run_as_www_data. chown, runuser, getent, and
+# later run_as_www_data are stand-ins, so the test runs without root. Needs openssl and php.
 
 # shellcheck disable=SC2034  # ADMIN_CONTROL_PANEL_* are read by write_admin_login (enginescript-common.sh)
 set -euo pipefail
@@ -142,6 +143,23 @@ ln -s "${WORK}/planted.json" "${ES_COMPOSER_HOME}/config.json"
 lacks "a config.json that is a symbolic link is refused" configure_wp_cli_package_fetching
 check "and the file it points to is not changed" "$(cat "${WORK}/planted.json")" \
   '{"repositories":[{"type":"composer","url":"http://attacker.example"}]}'
+
+echo "The environment www-data commands get (run_as_www_data)"
+# The stand-ins print what runuser would run, one argument per line, and www-data's passwd entry
+runuser() { printf '%s\n' "$@"; }
+getent() { echo "www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin"; }
+RUNUSER_ARGS="$(CF_Key="cf-key-for-test" CF_Email="owner@example.com" AWS_SECRET_ACCESS_KEY="aws-for-test" \
+  LANG="C.UTF-8" https_proxy="http://proxy.example:3128" run_as_www_data wp option get home)"
+check "it runs as www-data in a new environment" "$(head -n 5 <<< "${RUNUSER_ARGS}" | tr '\n' ' ')" "-u www-data -- env -i "
+check "with root's PATH" "$(grep -c "^PATH=${PATH}$" <<< "${RUNUSER_ARGS}")" "1"
+check "with www-data's HOME" "$(grep -x 'HOME=/var/www' <<< "${RUNUSER_ARGS}")" "HOME=/var/www"
+check "the locale and proxy settings are kept" "$(grep -xE 'LANG=C.UTF-8|https_proxy=http://proxy.example:3128' <<< "${RUNUSER_ARGS}" | wc -l | tr -d ' ')" "2"
+check "the Cloudflare key and email are not passed" "$(grep -cE '^CF_(Key|Email)=' <<< "${RUNUSER_ARGS}" || true)" "0"
+check "nor any other exported value" "$(grep -c '^AWS_SECRET_ACCESS_KEY=' <<< "${RUNUSER_ARGS}" || true)" "0"
+check "the command follows" "$(tail -n 4 <<< "${RUNUSER_ARGS}" | tr '\n' ' ')" "wp option get home "
+getent() { return 2; }
+check "without a passwd entry, HOME is /var/www" "$(run_as_www_data true | grep -x 'HOME=.*')" "HOME=/var/www"
+unset -f runuser getent
 
 echo "Reading and writing a file as www-data (read_as_www_data, write_as_www_data)"
 # The stand-in records where and as whom the command runs, then runs it
