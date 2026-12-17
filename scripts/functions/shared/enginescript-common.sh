@@ -738,7 +738,7 @@ function get_sites_without_database() {
         if [[ ! -f "${site_root}/wp-config.php" ]]; then
             continue
         fi
-        if ! (cd "${site_root}" && timeout 60 runuser -u www-data -- wp db query "SELECT 1" --skip-plugins --skip-themes) > /dev/null 2>&1; then
+        if ! (cd "${site_root}" && run_as_www_data timeout 60 wp db query "SELECT 1" --skip-plugins --skip-themes) > /dev/null 2>&1; then
             echo "${site}"
         fi
     done
