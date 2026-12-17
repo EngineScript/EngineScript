@@ -1495,6 +1495,74 @@ check "a server without the override is fine" "$?" "0"
 unset -f tuning_load tuning_get systemctl
 unset ES_SYSTEMD_DIR
 
+echo "install_redis_apt_key and migrate_redis_apt_key"
+check "the key is Redis's apt key, from its key address" "${REDIS_APT_KEY_URL}:${REDIS_APT_KEY_FINGERPRINT}" \
+  "https://packages.redis.io/keys/deb:7D18B3118601AE8E7164060C1DAFBC586C45B649"
+# Throwaway keys stand in for Redis's new key, its revoked one, and someone else's
+make_key() {
+  mkdir -p "${WORK}/gnupg-$1" && chmod 700 "${WORK}/gnupg-$1"
+  gpg --batch --quiet --homedir "${WORK}/gnupg-$1" --passphrase '' --quick-gen-key "$1 <$1@example.com>" ed25519 sign never 2> /dev/null
+  gpg --batch --quiet --homedir "${WORK}/gnupg-$1" --armor --export > "${WORK}/$1.asc"
+  gpg --batch --quiet --homedir "${WORK}/gnupg-$1" --export > "${WORK}/$1.gpg"
+  gpgconf --homedir "${WORK}/gnupg-$1" --kill gpg-agent > /dev/null 2>&1 || true
+}
+make_key redis-new
+make_key redis-old
+make_key someone-else
+REDIS_APT_KEY_FINGERPRINT="$(key_file_fingerprints "${WORK}/redis-new.asc")"
+REDIS_APT_OLD_KEY_FINGERPRINT="$(key_file_fingerprints "${WORK}/redis-old.asc")"
+check "a key file's fingerprint is read" "${#REDIS_APT_KEY_FINGERPRINT}" "40"
+export ES_REDIS_KEYRING="${WORK}/keyrings/redis-archive-keyring.gpg"
+mkdir -p "${WORK}/keyrings"
+cat "${WORK}/redis-old.gpg" > "${ES_REDIS_KEYRING}"
+# Usage: run_key_install <key file>; prints "<status>:<fingerprints in the keyring>"
+run_key_install() {
+  local status=0
+  ES_REDIS_KEY_FILE="$1" install_redis_apt_key > /dev/null 2>&1 || status=$?
+  echo "${status}:$(key_file_fingerprints "${ES_REDIS_KEYRING}" | tr '\n' ' ')"
+}
+check "someone else's key is refused, and the keyring is left as it was" "$(run_key_install "${WORK}/someone-else.asc")" \
+  "1:${REDIS_APT_OLD_KEY_FINGERPRINT} "
+cat "${WORK}/redis-new.asc" "${WORK}/someone-else.asc" > "${WORK}/two-keys.asc"
+check "a file with another key beside Redis's is refused" "$(run_key_install "${WORK}/two-keys.asc")" \
+  "1:${REDIS_APT_OLD_KEY_FINGERPRINT} "
+printf 'not a key\n' > "${WORK}/not-a-key.asc"
+check "a file that is not a key is refused" "$(run_key_install "${WORK}/not-a-key.asc")" \
+  "1:${REDIS_APT_OLD_KEY_FINGERPRINT} "
+check "Redis's key replaces the old one" "$(run_key_install "${WORK}/redis-new.asc")" "0:${REDIS_APT_KEY_FINGERPRINT} "
+check "the keyring is binary, as apt's signed-by reads it, and everyone can read it" \
+  "$(grep -c 'BEGIN PGP' "${ES_REDIS_KEYRING}" || true):$(stat -c %a "${ES_REDIS_KEYRING}")" "0:644"
+cat "${WORK}/redis-old.gpg" > "${ES_REDIS_KEYRING}"
+check "a binary key file is installed too" "$(run_key_install "${WORK}/redis-new.gpg")" "0:${REDIS_APT_KEY_FINGERPRINT} "
+# shellcheck disable=SC2012  # the test's own file names
+check "no staged copy is left beside the keyring" "$(ls -A "${WORK}/keyrings" | tr '\n' ' ')" "redis-archive-keyring.gpg "
+
+export ES_APT_SOURCES_DIR="${WORK}/apt/sources.list.d" ES_APT_ETC="${WORK}/apt"
+mkdir -p "${ES_APT_SOURCES_DIR}" "${ES_APT_ETC}/trusted.gpg.d"
+cat "${WORK}/redis-old.gpg" > "${ES_REDIS_KEYRING}"
+export ES_REDIS_KEY_FILE="${WORK}/redis-new.asc"
+status=0
+migrate_redis_apt_key > /dev/null 2>&1 || status=$?
+check "a server without Redis's repository is left alone" "${status}:$(key_file_fingerprints "${ES_REDIS_KEYRING}")" \
+  "0:${REDIS_APT_OLD_KEY_FINGERPRINT}"
+echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb noble main" > "${ES_APT_SOURCES_DIR}/redis.list"
+cat "${WORK}/redis-old.gpg" > "${ES_APT_ETC}/trusted.gpg.d/redis.gpg"
+cat "${WORK}/someone-else.gpg" > "${ES_APT_ETC}/trusted.gpg.d/other.gpg"
+status=0
+migrate_redis_apt_key > /dev/null 2> "${WORK}/redis-key.err" || status=$?
+check "a server with the repository gets the new key" "${status}:$(key_file_fingerprints "${ES_REDIS_KEYRING}")" \
+  "0:${REDIS_APT_KEY_FINGERPRINT}"
+check "a copy of the old key that apt trusts for every repository is reported, once, and left in place" \
+  "$(grep -c 'trusted.gpg.d/redis.gpg holds Redis' "${WORK}/redis-key.err"):$(grep -c 'other.gpg' "${WORK}/redis-key.err" || true):$(key_file_fingerprints "${ES_APT_ETC}/trusted.gpg.d/redis.gpg")" \
+  "1:0:${REDIS_APT_OLD_KEY_FINGERPRINT}"
+cat "${WORK}/redis-old.gpg" > "${ES_REDIS_KEYRING}"
+status=0
+ES_REDIS_KEY_FILE="${WORK}/someone-else.asc" migrate_redis_apt_key > /dev/null 2>&1 || status=$?
+check "a key that is not Redis's fails the upgrade, so the next update tries again" \
+  "${status}:$(key_file_fingerprints "${ES_REDIS_KEYRING}")" "1:${REDIS_APT_OLD_KEY_FINGERPRINT}"
+unset -f make_key run_key_install
+unset ES_REDIS_KEYRING ES_REDIS_KEY_FILE ES_APT_SOURCES_DIR ES_APT_ETC
+
 echo "forget_upgrade_done"
 record_upgrade_done es_test_forget
 record_upgrade_done es_test_forget_keep
