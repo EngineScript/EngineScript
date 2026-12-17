@@ -97,8 +97,8 @@ install_php_repository() {
 }
 install_php_repository
 
-# Redis
-curl -fsSL --proto '=https' https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
+# Redis (its key is checked against the fingerprint EngineScript holds, install_redis_apt_key)
+install_redis_apt_key || exit 1
 echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb ${UBUNTU_CODENAME} main" | tee /etc/apt/sources.list.d/redis.list
 
 # Universe

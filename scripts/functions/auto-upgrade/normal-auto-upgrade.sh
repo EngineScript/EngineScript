@@ -73,6 +73,7 @@ ONE_TIME_UPGRADES=(
   "remove_high_security_ssl_option|Install options: HIGH_SECURITY_SSL removed (every site gets a P-384 key)"
   "migrate_systemd_osc_context_off|Shell prompt: systemd's terminal codes turned off (many SSH clients printed them before every prompt)"
   "migrate_nginx_key_exchange_p384|Nginx: P-256 no longer accepted for key exchange, and P-384 preferred over X25519, after post-quantum X25519MLKEM768 (security)"
+  "migrate_redis_apt_key|Redis: its apt repository's new signing key installed (Redis revoked the old one; security)"
 )
 
 RECORD_ALL=0

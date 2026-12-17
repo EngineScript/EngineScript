@@ -1553,3 +1553,31 @@ function migrate_php_fpm_oom_policy() {
     done
     return "${failures}"
 }
+
+
+# ----------------------------------------------------------------
+# Redis: trust its new apt key
+#
+# Redis revoked the key that signed packages.redis.io as compromised, and signs the repository
+# with a new key (REDIS_APT_KEY_FINGERPRINT). With the old key, apt cannot read the repository
+# (NO_PUBKEY 1DAFBC586C45B649): Redis gets no updates, and apt-get update reports an error. This
+# puts the new key in the keyring that redis.list names (install_redis_apt_key), on servers that
+# use the repository. A copy of the old key where apt trusts it for every repository
+# (/etc/apt/trusted.gpg, /etc/apt/trusted.gpg.d) is reported, not removed: EngineScript did not
+# put it there. ES_APT_SOURCES_DIR and ES_APT_ETC override /etc/apt/sources.list.d and /etc/apt
+# (for tests).
+REDIS_APT_OLD_KEY_FINGERPRINT="54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C" # nosemgrep: generic.secrets.gitleaks.generic-api-key.generic-api-key -- a public key's fingerprint, not a secret (gitleaks:allow)
+function migrate_redis_apt_key() {
+    local sources_dir="${ES_APT_SOURCES_DIR:-/etc/apt/sources.list.d}" apt_etc="${ES_APT_ETC:-/etc/apt}"
+    local file
+    grep -rqsF 'packages.redis.io' "${sources_dir}" || return 0
+    echo "Redis: installing the new key of its apt repository (Redis revoked the old one)..."
+    install_redis_apt_key || return 1
+    for file in "${apt_etc}/trusted.gpg" "${apt_etc}"/trusted.gpg.d/*; do
+        [[ -f "${file}" ]] || continue
+        if key_file_fingerprints "${file}" | grep -qxF "${REDIS_APT_OLD_KEY_FINGERPRINT}"; then
+            echo "Warning: ${file} holds Redis's revoked apt key (${REDIS_APT_OLD_KEY_FINGERPRINT}), which apt trusts for every repository. EngineScript did not put it there; remove it (Redis's install guide shows how)." >&2
+        fi
+    done
+    return 0
+}

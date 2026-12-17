@@ -1685,6 +1685,67 @@ function apt_update_with_retry() {
 
 
 # ----------------------------------------------------------------
+# Redis's apt repository key
+#
+# packages.redis.io is signed with the key that has REDIS_APT_KEY_FINGERPRINT. Redis revoked the
+# key it used before as compromised (migrate_redis_apt_key). A downloaded key is trusted only when
+# it is this one key, so a changed download is never installed.
+REDIS_APT_KEY_URL="https://packages.redis.io/keys/deb"
+REDIS_APT_KEY_FINGERPRINT="7D18B3118601AE8E7164060C1DAFBC586C45B649" # nosemgrep: generic.secrets.gitleaks.generic-api-key.generic-api-key -- a public key's fingerprint, not a secret (gitleaks:allow)
+
+# Usage: key_file_fingerprints <file>
+# The fingerprint of each primary key in an OpenPGP key file (armored or binary), one a line.
+# gpg runs with a temporary home, so root's own keyring is neither read nor changed.
+function key_file_fingerprints() {
+    local home status
+    home="$(mktemp -d)" || return 1
+    GNUPGHOME="${home}" gpg --batch --show-keys --with-colons -- "$1" 2> /dev/null \
+        | awk -F: '$1 == "pub" { want = 1; next } want && $1 == "fpr" { print $10; want = 0 }'
+    status="${PIPESTATUS[0]}"
+    rm -rf "${home}"
+    return "${status}"
+}
+
+# Usage: install_redis_apt_key
+# Download Redis's apt key, check that the file holds that one key (REDIS_APT_KEY_FINGERPRINT),
+# and put it in the keyring that redis.list names (signed-by). The keyring is replaced in one step
+# (mv in its own folder), and only after the check. ES_REDIS_KEYRING overrides the keyring's path,
+# and ES_REDIS_KEY_FILE gives a local key file instead of the download (for tests).
+function install_redis_apt_key() {
+    local keyring="${ES_REDIS_KEYRING:-/usr/share/keyrings/redis-archive-keyring.gpg}"
+    local work staged status=0
+    work="$(mktemp -d)" || return 1
+    if [[ -n "${ES_REDIS_KEY_FILE:-}" ]]; then
+        cp -- "${ES_REDIS_KEY_FILE}" "${work}/key" || status=1
+    elif ! curl -fsSL --proto '=https' --max-time 60 -o "${work}/key" "${REDIS_APT_KEY_URL}"; then
+        echo "Error: Could not download Redis's apt key from ${REDIS_APT_KEY_URL}." >&2
+        status=1
+    fi
+    if [[ "${status}" -eq 0 && "$(key_file_fingerprints "${work}/key")" != "${REDIS_APT_KEY_FINGERPRINT}" ]]; then
+        echo "Error: The key from ${REDIS_APT_KEY_URL} is not Redis's apt key (${REDIS_APT_KEY_FINGERPRINT}); it was not installed." >&2
+        status=1
+    fi
+    if [[ "${status}" -eq 0 ]]; then
+        if grep -q -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' "${work}/key"; then
+            GNUPGHOME="${work}" gpg --batch --yes --dearmor -o "${work}/keyring" "${work}/key" || status=1
+        else
+            cp -- "${work}/key" "${work}/keyring" || status=1
+        fi
+    fi
+    if [[ "${status}" -eq 0 ]]; then
+        mkdir -p "$(dirname "${keyring}")" \
+            && staged="$(mktemp "$(dirname "${keyring}")/.redis-archive-keyring.XXXXXX")" \
+            && cat "${work}/keyring" > "${staged}" \
+            && chmod 644 "${staged}" \
+            && mv -f "${staged}" "${keyring}" || status=1
+        [[ "${status}" -eq 0 || -z "${staged:-}" ]] || rm -f "${staged}"
+    fi
+    rm -rf "${work}"
+    return "${status}"
+}
+
+
+# ----------------------------------------------------------------
 # Point MariaDB's apt repository to the installed series, so apt can update its patch releases
 #
 # MariaDB is installed from the repository of one release (.../mariadb-server/12.3.4/), so that a
