@@ -1630,3 +1630,41 @@ function wp_cli_package_requirements() {
         }
     ' "$1"
 }
+
+
+# ----------------------------------------------------------------
+# Nginx: the cache purge location matches only paths that start with /purge/
+#
+# Its pattern was not anchored ("location ~ /purge(/.*)"), so it took every request whose path
+# held /purge/ anywhere: a page such as /blog/purge/ got the purge location instead of WordPress,
+# and a request for it removed cached pages. Nginx Helper purges through /purge/<path>, which the
+# anchored pattern still matches. This anchors it, tests the configuration, and reloads Nginx when
+# it runs. A purge location that is not EngineScript's own is left as it is, with an error; when
+# Nginx's test fails, the file is put back. ES_NGINX_GLOBALS overrides /etc/nginx/globals.
+function migrate_nginx_purge_anchor() {
+    local conf="${ES_NGINX_GLOBALS:-/etc/nginx/globals}/purge-cache.conf"
+    local backup="${conf}.pre-anchor"
+    local old='location ~ /purge(/.*) {' new='location ~ ^/purge(/.*) {'
+
+    [[ -f "${conf}" ]] || return 0
+    grep -qxF -e "${new}" "${conf}" && return 0
+    if [[ "$(grep -cxF -e "${old}" "${conf}")" != "1" ]]; then
+        echo "Error: the purge location in ${conf} is not EngineScript's own, so it was left unchanged. Start its pattern with ^/purge, or run Update Nginx, which writes EngineScript's files." >&2
+        return 1
+    fi
+
+    echo "Nginx: the cache purge location matches only paths that start with /purge/..."
+    cp -p "${conf}" "${backup}" || return 1
+    # Written into the file itself, which keeps its owner and mode
+    ES_OLD="${old}" ES_NEW="${new}" awk '$0 == ENVIRON["ES_OLD"] { print ENVIRON["ES_NEW"]; next } { print }' "${backup}" > "${conf}"
+
+    if ! grep -qxF -e "${new}" "${conf}" || ! nginx -t > /dev/null 2>&1; then
+        mv -f "${backup}" "${conf}"
+        echo "Error: nginx -t failed, so ${conf} was put back: the purge location still matches /purge/ anywhere in a path. The next EngineScript update tries again." >&2
+        return 1
+    fi
+    rm -f "${backup}"
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}

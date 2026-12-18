@@ -1606,6 +1606,59 @@ check "a package that fails keeps the old folder, and the next update tries agai
   "${status}:$(test -e "${ES_OLD_WP_CLI_PACKAGES_DIR}/composer.json" && echo kept || echo removed)" "1:kept"
 unset ES_COMPOSER_HOME ES_WP_CLI_PACKAGES_DIR ES_OLD_WP_CLI_PACKAGES_DIR WP_LOG WP_CLI_BIN
 
+echo "migrate_nginx_purge_anchor"
+export ES_NGINX_GLOBALS="${WORK}/purge"
+PURGE_CONF="${ES_NGINX_GLOBALS}/purge-cache.conf"
+PURGE_TEMPLATE="${REPO_ROOT}/config/etc/nginx/globals/purge-cache.conf"
+mkdir -p "${ES_NGINX_GLOBALS}"
+NGINX_T=0 RELOADS=0 NGINX_ACTIVE=0
+nginx() { return "${NGINX_T}"; }
+systemctl() {
+  case "$1" in
+    is-active) return "${NGINX_ACTIVE}" ;;
+    reload) RELOADS=$((RELOADS + 1)) ;;
+  esac
+}
+# The file before 2026-12-18: the pattern without its ^ anchor
+old_purge_conf() { sed 's|^location ~ \^/purge(/\.\*) {$|location ~ /purge(/.*) {|' "${PURGE_TEMPLATE}" > "${PURGE_CONF}"; }
+run_purge_upgrade() {
+  RUN=0
+  migrate_nginx_purge_anchor > /dev/null 2>&1 || RUN=$?
+}
+old_purge_conf
+check "the template's purge location is anchored, and the old file's is not" \
+  "$(grep -cxF 'location ~ ^/purge(/.*) {' "${PURGE_TEMPLATE}"):$(grep -cxF 'location ~ /purge(/.*) {' "${PURGE_CONF}")" "1:1"
+check "no other Nginx location matches /purge/ unanchored" \
+  "$(grep -rhE '^[[:space:]]*location[[:space:]]+~\*?[[:space:]]+/purge' "${REPO_ROOT}/config/etc/nginx" | wc -l | tr -d ' ')" "0"
+run_purge_upgrade
+check "it anchors the pattern, and Nginx reloads once" "${RUN}:${RELOADS}" "0:1"
+check "the file is then the same as the template" "$(cmp -s "${PURGE_CONF}" "${PURGE_TEMPLATE}" && echo same)" "same"
+check "no backup file is left" "$(find "${ES_NGINX_GLOBALS}" -type f | wc -l | tr -d ' ')" "1"
+run_purge_upgrade
+check "running it again changes nothing" "${RUN}:${RELOADS}:$(cmp -s "${PURGE_CONF}" "${PURGE_TEMPLATE}" && echo same)" "0:1:same"
+old_purge_conf
+NGINX_ACTIVE=1
+run_purge_upgrade
+check "a stopped Nginx is not reloaded" "${RUN}:${RELOADS}:$(cmp -s "${PURGE_CONF}" "${PURGE_TEMPLATE}" && echo same)" "0:1:same"
+NGINX_ACTIVE=0
+old_purge_conf
+cp "${PURGE_CONF}" "${WORK}/purge.before"
+NGINX_T=1
+run_purge_upgrade
+check "a failed nginx -t is reported, and does not reload Nginx" "${RUN}:${RELOADS}" "1:1"
+check "and puts the file back" "$(cmp -s "${PURGE_CONF}" "${WORK}/purge.before" && find "${ES_NGINX_GLOBALS}" -type f | wc -l | tr -d ' ')" "1"
+NGINX_T=0
+sed -i 's|^location ~ /purge(/\.\*) {$|location ~ /purge/(.*) {|' "${PURGE_CONF}"
+cp "${PURGE_CONF}" "${WORK}/purge.custom"
+run_purge_upgrade
+check "an owner's own purge location is left alone, with an error" \
+  "${RUN}:${RELOADS}:$(cmp -s "${PURGE_CONF}" "${WORK}/purge.custom" && echo same)" "1:1:same"
+rm -f "${PURGE_CONF}"
+run_purge_upgrade
+check "a server without the file is fine" "${RUN}:${RELOADS}" "0:1"
+unset -f nginx systemctl old_purge_conf run_purge_upgrade
+unset ES_NGINX_GLOBALS
+
 echo "forget_upgrade_done"
 record_upgrade_done es_test_forget
 record_upgrade_done es_test_forget_keep
