@@ -227,9 +227,7 @@ create_backup_directories "${DOMAIN}" || die "Could not create the backup folder
 
 # Site Root, owned by www-data, which runs WP-CLI on the site (wp_site)
 WP_SITE_ROOT="/var/www/sites/${DOMAIN}/html"
-if ! { mkdir -p "${WP_SITE_ROOT}" && chown www-data:www-data "/var/www/sites/${DOMAIN}" "${WP_SITE_ROOT}"; }; then
-  die "Could not create ${WP_SITE_ROOT}."
-fi
+create_site_folder "${DOMAIN}" || die "Could not create ${WP_SITE_ROOT}."
 cd "${WP_SITE_ROOT}" || die "Failed to change to ${WP_SITE_ROOT}"
 
 if [[ "${INSTALL_WORDPRESS}" == "1" ]]; then
@@ -261,29 +259,27 @@ if [[ "${INSTALL_WORDPRESS}" == "1" ]]; then
   wp_site core download || die "WP-CLI could not download WordPress."
   # Hello Dolly ships as a single file. WP-CLI cannot delete plugins before wp-config.php
   # exists, so the file is removed directly.
-  rm -f "/var/www/sites/${DOMAIN}/html/wp-content/plugins/hello.php"
+  run_as_www_data rm -f -- "/var/www/sites/${DOMAIN}/html/wp-content/plugins/hello.php"
 
   # Create Extra WordPress Directories
   # WordPress often doesn't include these directories by default, despite them being used or checked in the Health Check plugin.
   create_extra_wp_dirs "${DOMAIN}"
 
-  # Create wp-config.php
-  cp -rf /usr/local/bin/enginescript/config/var/www/wordpress/wp-config.php "/var/www/sites/${DOMAIN}/html/wp-config.php" \
-    || die "Could not create wp-config.php."
-  sed -i "s|SEDWPDB|${DB}|g" "/var/www/sites/${DOMAIN}/html/wp-config.php"
-  sed -i "s|SEDWPUSER|${USR}|g" "/var/www/sites/${DOMAIN}/html/wp-config.php"
-  sed -i "s|SEDWPPASS|${PSWD}|g" "/var/www/sites/${DOMAIN}/html/wp-config.php"
-  sed -i "s|SEDPREFIX|${PREFIX}|g" "/var/www/sites/${DOMAIN}/html/wp-config.php"
-  sed -i "s|SEDURL|${DOMAIN}|g" "/var/www/sites/${DOMAIN}/html/wp-config.php"
+  # Create wp-config.php: built where only root can reach it, then written into the site as
+  # www-data (new_wp_config_draft, install_wp_config)
+  WP_CONFIG_DRAFT="$(new_wp_config_draft)" || die "Could not create wp-config.php."
+  sed -i -e "s|SEDWPDB|${DB}|g" -e "s|SEDWPUSER|${USR}|g" -e "s|SEDWPPASS|${PSWD}|g" \
+    -e "s|SEDPREFIX|${PREFIX}|g" -e "s|SEDURL|${DOMAIN}|g" "${WP_CONFIG_DRAFT}"
 
   # Configure Redis for WordPress
-  configure_redis "${DOMAIN}" "/var/www/sites/${DOMAIN}/html/wp-config.php"
+  configure_redis "${DOMAIN}" "${WP_CONFIG_DRAFT}"
 
   # WP Salt Creation
-  fetch_wp_salts "/var/www/sites/${DOMAIN}/html/wp-config.php"
+  fetch_wp_salts "${WP_CONFIG_DRAFT}"
 
   # Configure wp-config.php settings
-  configure_wpconfig_settings "${DOMAIN}" "/var/www/sites/${DOMAIN}/html/wp-config.php"
+  configure_wpconfig_settings "${DOMAIN}" "${WP_CONFIG_DRAFT}"
+  install_wp_config "${WP_CONFIG_DRAFT}" "/var/www/sites/${DOMAIN}/html" || die "Could not create wp-config.php."
 
   # Create robots.txt file
   create_robots_txt "${DOMAIN}" "/var/www/sites/${DOMAIN}/html"
@@ -355,10 +351,10 @@ else
 
   echo "Installing placeholder page for ${DOMAIN}..."
 
-  # Install placeholder page
-  cp -f /usr/local/bin/enginescript/config/var/www/placeholder/index.html "/var/www/sites/${DOMAIN}/html/index.html" \
+  # Install placeholder page (filled in as root, written into the site's folder as www-data)
+  sed "s|YOURDOMAIN|${DOMAIN}|g" /usr/local/bin/enginescript/config/var/www/placeholder/index.html \
+    | replace_as_www_data "/var/www/sites/${DOMAIN}/html/index.html" \
     || die "Could not install the placeholder page."
-  sed -i "s|YOURDOMAIN|${DOMAIN}|g" "/var/www/sites/${DOMAIN}/html/index.html"
 
   # Set file permissions (as www-data, see above)
   set_www_data_tree "/var/www/sites/${DOMAIN}"

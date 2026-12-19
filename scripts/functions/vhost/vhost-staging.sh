@@ -68,11 +68,12 @@ wp_staging() {
   (cd "${STAGING_ROOT}" && run_as_www_data wp "$@" --skip-plugins --skip-themes)
 }
 
-# Replace the value of a string constant in wp-config.php, and check that it took
+# Replace the value of a string constant in wp-config.php, and check that it took. The copy's
+# files are www-data's, so the edit and the check run as www-data (sed_in_place, read_as_www_data).
 # Usage: set_wp_config_string <wp-config.php> <constant> <value of letters, digits, and _ only>
 set_wp_config_string() {
-  sed -i "s|^\([[:space:]]*define([[:space:]]*['\"]$2['\"][[:space:]]*,[[:space:]]*['\"]\)[^'\"]*\(['\"]\)|\1$3\2|" "$1"
-  grep -Eq "^[[:space:]]*define\([[:space:]]*['\"]$2['\"][[:space:]]*,[[:space:]]*['\"]$3['\"]" "$1"
+  sed_in_place "$1" "s|^\([[:space:]]*define([[:space:]]*['\"]$2['\"][[:space:]]*,[[:space:]]*['\"]\)[^'\"]*\(['\"]\)|\1$3\2|"
+  read_as_www_data "$1" | grep -Eq "^[[:space:]]*define\([[:space:]]*['\"]$2['\"][[:space:]]*,[[:space:]]*['\"]$3['\"]"
 }
 
 
@@ -240,27 +241,47 @@ create_staging_vhost() {
 }
 
 # Copy the live site's files (without its page cache folder)
+#
+# tar unpacks them as root into a folder that only root can open (private_staging_dir), and the
+# copy is then renamed into place as html. The staging folder is www-data's: a link that a site's
+# PHP put at html (on a refresh, right after the old copy is removed) would otherwise lead tar to
+# unpack the live site's files, which the site controls, wherever the link pointed. A rename does
+# not follow a link at its destination.
 copy_files() {
-  local status
-  mkdir -p "${STAGING_ROOT}"
-  tar -C "${LIVE_ROOT}" --exclude=./wp-content/cache -cf - . | tar -C "${STAGING_ROOT}" -xpf -
+  local status work
+  mkdir -p "${STAGING_DIR}" || return 1
+  if ! work="$(private_staging_dir "${STAGING_DIR}" "staging-copy")"; then
+    log "Warning: ${STAGING_DIR} is not on the same filesystem as ${ES_PRIVATE_STAGING:-/var/lib/enginescript/staging}, so the files are copied into it directly, where www-data can reach the copy." >&2
+    mkdir -p "${STAGING_ROOT}" || return 1
+    work="${STAGING_ROOT}"
+  fi
+  tar -C "${LIVE_ROOT}" --exclude=./wp-content/cache -cf - . | tar -C "${work}" -xpf -
   status=("${PIPESTATUS[@]}")
   # GNU tar exits with 1 when a file changed while it was read; the copy is still usable
   if (( status[0] > 1 || status[1] != 0 )); then
     log "Error: Copying the files failed (tar exit ${status[0]} and ${status[1]})." >&2
+    [[ "${work}" == "${STAGING_ROOT}" ]] || rm -rf "${work:?}"
+    return 1
+  fi
+  if [[ "${work}" != "${STAGING_ROOT}" ]] && ! mv -T "${work}" "${STAGING_ROOT}"; then
+    log "Error: Could not move the copy into ${STAGING_ROOT} (is something already there?)." >&2
+    rm -rf "${work:?}"
     return 1
   fi
   log "Copied the files: $(du -sh "${STAGING_ROOT}" | cut -f1)."
 }
 
-# Point the copied wp-config.php at the staging database, URL, logs, and Redis keys
+# Point the copied wp-config.php at the staging database, URL, logs, and Redis keys. The copy's
+# files are www-data's (tar keeps the live site's owners), and a site's PHP could swap them for
+# links; every edit of them runs as www-data, so a link leads only where www-data could write,
+# and sed -i cannot copy a root file's contents into the copy.
 configure_wp_config() {
   local wp_config="${STAGING_ROOT}/wp-config.php" live="${DOMAIN//./\\.}"
   # www.<domain> first: the address of a site that kept www when it was imported
-  sed -i -e "s|//www\\.${live}|//${STAGING}|g" \
+  sed_in_place "${wp_config}" -e "s|//www\\.${live}|//${STAGING}|g" \
          -e "s|//${live}|//${STAGING}|g" \
          -e "s|/var/www/sites/${live}/|/var/www/sites/${STAGING}/|g" \
-         -e "s|/var/log/domains/${live}/${live}-|/var/log/domains/${STAGING}/${STAGING}-|g" "${wp_config}"
+         -e "s|/var/log/domains/${live}/${live}-|/var/log/domains/${STAGING}/${STAGING}-|g"
   if ! set_wp_config_string "${wp_config}" DB_NAME "${STAGING_DB}" \
     || ! set_wp_config_string "${wp_config}" DB_USER "${STAGING_USER}" \
     || ! set_wp_config_string "${wp_config}" DB_PASSWORD "${STAGING_PASSWORD}"; then
@@ -298,8 +319,9 @@ copy_database() {
 # No email, no search engine indexing; the Nginx vhost adds the password and noindex header
 apply_staging_safety() {
   wp_staging option update blog_public 0 --quiet || return 1
-  mkdir -p "${STAGING_ROOT}/wp-content/mu-plugins"
-  cat > "${STAGING_ROOT}/wp-content/mu-plugins/enginescript-staging.php" << 'EOF'
+  # Written as www-data, which owns the copy's files (replace_as_www_data)
+  (cd / && run_as_www_data mkdir -p -- "${STAGING_ROOT}/wp-content/mu-plugins") || return 1
+  replace_as_www_data "${STAGING_ROOT}/wp-content/mu-plugins/enginescript-staging.php" << 'EOF' || return 1
 <?php
 /**
  * Plugin Name: EngineScript Staging Copy
@@ -308,13 +330,13 @@ apply_staging_safety() {
 
 add_filter( 'pre_wp_mail', '__return_false' );
 EOF
-  printf 'User-agent: *\nDisallow: /\n' > "${STAGING_ROOT}/robots.txt"
+  printf 'User-agent: *\nDisallow: /\n' | replace_as_www_data "${STAGING_ROOT}/robots.txt" || return 1
   log "Turned off email and search engine indexing."
 }
 
 finish_copy() {
   set_www_data_tree "${STAGING_DIR}"
-  chmod 600 "${STAGING_ROOT}/wp-config.php"
+  run_as_www_data chmod 600 "${STAGING_ROOT}/wp-config.php"
   flush_site_redis_cache "${STAGING_ROOT}/wp-config.php"
   if systemctl is-active --quiet "php${PHP_VER}-fpm"; then
     systemctl reload "php${PHP_VER}-fpm"

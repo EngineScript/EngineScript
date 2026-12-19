@@ -9,6 +9,12 @@ Changes are organized by date, with the most recent changes listed first.
 ### 🔒 SECURITY
 
 - **The cache purge address now matches only paths that start with `/purge/`:** its pattern matched `/purge/` anywhere in a path, so a page such as `/blog/purge/` was answered by the purge address instead of WordPress, and anyone requesting it removed a cached page. Nginx Helper's purges (`/purge/<page>`) work as before. The EngineScript update changes the line in `/etc/nginx/globals/purge-cache.conf` once.
+- **EngineScript no longer writes a site's files as root:** every site's PHP runs as www-data, which owns the site files, so a hacked site (or an imported archive) could put a link in place of a file that EngineScript, running as root, was about to write. Root would then write through the link into a system file such as `/etc/passwd`, which breaks logins and services. These steps now write as www-data, which reaches only what the site could already reach, or build their files where only root can reach them and then put them in place:
+  - Create Domain and Import Domain: the site's `wp-config.php` (built in a private folder, then written into the site, readable by www-data only), `robots.txt`, the extra `wp-content` folders, and the placeholder page. A site folder that already exists, or a link at its name, is refused.
+  - Staging copies: the copy is unpacked in a folder only root can open and then moved into place, so a link put in the staging folder during a refresh can no longer lead root to unpack the live site's files elsewhere on the server. Its `wp-config.php` edits, `robots.txt`, staging plugin, and permissions are then written as www-data.
+  - Wordfence CLI's Remediate runs as www-data. It gets a copy of root's Wordfence configuration for that run only, so the license key can be read by the sites' code while the remediation runs.
+  - Clearing a site's pages from the Nginx cache (Create, Import, and Remove Domain) runs as www-data, which owns the cache.
+  - The admin control panel, phpMyAdmin, and phpSysInfo are built in `/var/lib/enginescript/staging`, which only root can open, and then moved into place. Before, they were built in `/var/www/admin`, where a site's PHP could swap the build folder. On a server where `/var/www` is on another disk than `/var/lib`, they are still built beside the old copy, with a warning.
 
 ## 2026-12-17
 

@@ -580,24 +580,30 @@ create_backup_directories "${SITE_URL}" || die "Could not create the backup fold
 TARGET_WP_PATH="/var/www/sites/${SITE_URL}/html"
 # shellcheck disable=SC2034  # read by wp_site (enginescript-shared-vhost.sh)
 WP_SITE_ROOT="${TARGET_WP_PATH}"
-mkdir -p "${TARGET_WP_PATH}" || die "Could not create ${TARGET_WP_PATH}."
+create_site_folder "${SITE_URL}" || die "Could not create ${TARGET_WP_PATH}."
 
 # --- Import WordPress Files ---
 echo "Copying WordPress files from ${WP_FILES_SOURCE_PATH} to ${TARGET_WP_PATH}..." # Use the determined source path
-# Without the archive's owners, devices, or special files, and with plain modes (no setuid):
-# set_www_data_tree below gives the files to www-data
+# Without the archive's owners, devices, or special files, and with plain modes (no setuid)
 rsync -rlptv --chmod=D0755,F0644 --no-devices --no-specials --exclude 'wp-config.php' "${WP_FILES_SOURCE_PATH}/" "${TARGET_WP_PATH}/" \
     || die "Could not copy the WordPress files to ${TARGET_WP_PATH}."
 echo "WordPress files copied."
+
+# Ownership and permissions, before anything else is written into the site: from here on the
+# site's files are written as www-data, and WP-CLI runs on the site as www-data. chmod runs as
+# www-data, as in the daily permissions job: the imported files can include links, and a root
+# chmod would follow them outside the site.
+set_www_data_tree "/var/www/sites/${SITE_URL}"
 
 # Create Extra WordPress Directories
 # WordPress often doesn't include these directories by default, despite them being used or checked in the Health Check plugin.
 create_extra_wp_dirs "${SITE_URL}"
 
 # --- Create wp-config.php ---
+# Built where only root can reach it, then written into the site as www-data
+# (new_wp_config_draft, install_wp_config)
 echo "Creating new wp-config.php with EngineScript settings..."
-cp -rf "/usr/local/bin/enginescript/config/var/www/wordpress/wp-config.php" "${TARGET_WP_PATH}/wp-config.php" \
-    || die "Could not create wp-config.php."
+WP_CONFIG_DRAFT="$(new_wp_config_draft)" || die "Could not create wp-config.php."
 # The prefix was checked above; checked again here because it reaches sed
 site_archive_valid_table_prefix "${PREFIX}" || die "The table prefix is not one WordPress accepts."
 # Use *new* DB credentials and *original* prefix. The addresses (https://SEDURL) take the site's
@@ -610,25 +616,20 @@ sed -i \
     -e "s|SEDPREFIX_|${PREFIX}|g" \
     -e "s|SEDURL|${SITE_URL}|g" \
     -e "s|define( 'DB_CHARSET', 'utf8mb4' );|define( 'DB_CHARSET', '${DB_CHARSET}' );|g" \
-    "${TARGET_WP_PATH}/wp-config.php" # Use original prefix and extracted DB Charset
+    "${WP_CONFIG_DRAFT}" # Use original prefix and extracted DB Charset
 
 # Configure Redis for WordPress
-configure_redis "${SITE_URL}" "${TARGET_WP_PATH}/wp-config.php"
+configure_redis "${SITE_URL}" "${WP_CONFIG_DRAFT}"
 
 # WP Salt Creation (Generate new salts)
-fetch_wp_salts "${TARGET_WP_PATH}/wp-config.php"
+fetch_wp_salts "${WP_CONFIG_DRAFT}"
 
 # Configure wp-config.php settings
-configure_wpconfig_settings "${SITE_URL}" "${TARGET_WP_PATH}/wp-config.php"
+configure_wpconfig_settings "${SITE_URL}" "${WP_CONFIG_DRAFT}"
+install_wp_config "${WP_CONFIG_DRAFT}" "${TARGET_WP_PATH}" || die "Could not create wp-config.php."
 
 # Create robots.txt file (its Host and Sitemap lines name the site's host)
 create_robots_txt "${SITE_HOST}" "${TARGET_WP_PATH}"
-
-# Ownership and permissions, before WP-CLI runs on the site as www-data. chmod runs as www-data,
-# as in the daily permissions job: the imported files can include links, and a root chmod would
-# follow them outside the site.
-set_www_data_tree "/var/www/sites/${SITE_URL}"
-run_as_www_data chmod 600 "${TARGET_WP_PATH}/wp-config.php"
 
 # --- Import Database ---
 echo "Importing database from ${DB_SOURCE_PATH}..." # DB_SOURCE_PATH is already set

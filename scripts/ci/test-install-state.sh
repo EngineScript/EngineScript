@@ -604,13 +604,15 @@ else
   fail "es_sites without a site list"
 fi
 
-# install_beside: a build that succeeds replaces the folder; one that fails leaves it as it was
+# install_beside: a build that succeeds replaces the folder; one that fails leaves it as it was.
+# The build runs in a folder only root can open (private_staging_dir), here under STEP_DIR.
+export ES_PRIVATE_STAGING="${STEP_DIR}/private-staging"
 TOOL_DIR="${STEP_DIR}/tools/demo"
 mkdir -p "${TOOL_DIR}"
 echo "old" > "${TOOL_DIR}/index.php"
 echo "stale" > "${TOOL_DIR}/removed-file.php"
 # shellcheck disable=SC2329  # called by install_beside
-build_ok() { echo "new" > "$1/index.php"; }
+build_ok() { echo "$1" > "${STEP_DIR}/build-dir"; echo "new" > "$1/index.php"; }
 # shellcheck disable=SC2329
 build_fails() { echo "partial" > "$1/index.php"; return 1; }
 if ! install_beside "${TOOL_DIR}" "Demo" build_fails 2> /dev/null && grep -qx "old" "${TOOL_DIR}/index.php" \
@@ -630,6 +632,24 @@ if install_beside "${STEP_DIR}/tools/fresh" "Fresh" build_ok && grep -qx "new" "
 else
   fail "install_beside failed on a first install"
 fi
+if [[ "$(cat "${STEP_DIR}/build-dir")" == "${ES_PRIVATE_STAGING}/fresh."* \
+    && "$(stat -c %a "${ES_PRIVATE_STAGING}")" == "700" && -z "$(ls -A "${ES_PRIVATE_STAGING}")" ]]; then
+  pass "install_beside builds in the private staging area (700), and leaves nothing there"
+else
+  fail "install_beside built in '$(cat "${STEP_DIR}/build-dir")', or left '$(ls -A "${ES_PRIVATE_STAGING}" | tr '\n' ' ')'"
+fi
+rm -rf "${ES_PRIVATE_STAGING}"
+ln -s "${STEP_DIR}/planted" "${ES_PRIVATE_STAGING}"
+mkdir -p "${STEP_DIR}/planted"
+BESIDE_WARNING="$(install_beside "${TOOL_DIR}" "Demo" build_ok 2>&1 > /dev/null)"
+if [[ "$(cat "${STEP_DIR}/build-dir")" == "${STEP_DIR}/tools/.demo-new."* && -z "$(ls -A "${STEP_DIR}/planted")" \
+    && "${BESIDE_WARNING}" == Warning:* ]] && grep -qx "new" "${TOOL_DIR}/index.php"; then
+  pass "a staging area that is a link is not used: the build falls back beside the target, with a warning"
+else
+  fail "a linked staging area: built in '$(cat "${STEP_DIR}/build-dir")', warning '${BESIDE_WARNING}'"
+fi
+rm -f "${ES_PRIVATE_STAGING}"
+unset ES_PRIVATE_STAGING
 
 # acquire_lock: a second holder is refused, the holder's own child processes are not
 # shellcheck disable=SC2034  # read by acquire_lock
@@ -662,6 +682,9 @@ printf 'header\nKEY: httpsGETwww.example.com/\n' > "${CACHE_DIR}/a/1/www"
 printf 'header\nKEY: httpsGETstaging.example.com/\n' > "${CACHE_DIR}/b/2/staging"
 printf 'header\nKEY: httpsGETexample.com.au/\n' > "${CACHE_DIR}/b/2/other-tld"
 printf 'header\nKEY: httpsGETexampleXcom/\n' > "${CACHE_DIR}/b/2/dot-literal"
+# A stand-in for run_as_www_data: it logs the command it would run as www-data, then runs it
+# shellcheck disable=SC2329  # called by clear_site_nginx_cache
+run_as_www_data() { echo "$1" >> "${STEP_DIR}/www-data-commands"; "$@"; }
 ES_NGINX_CACHE_DIR="${CACHE_DIR}" clear_site_nginx_cache "example.com"
 CACHE_LEFT="$(cd "${CACHE_DIR}" && find . -type f -printf '%f\n' | sort | tr '\n' ' ')"
 if [[ "${CACHE_LEFT}" == "dot-literal other-tld staging " ]]; then
@@ -669,6 +692,13 @@ if [[ "${CACHE_LEFT}" == "dot-literal other-tld staging " ]]; then
 else
   fail "clear_site_nginx_cache left '${CACHE_LEFT}' (expected 'dot-literal other-tld staging ')"
 fi
+if [[ "$(sort "${STEP_DIR}/www-data-commands" | tr '\n' ' ')" == "grep xargs " ]]; then
+  pass "clear_site_nginx_cache searches and deletes as www-data, which owns the cache"
+else
+  fail "clear_site_nginx_cache ran as www-data: '$(tr '\n' ' ' < "${STEP_DIR}/www-data-commands")' (expected grep and xargs)"
+fi
+unset -f run_as_www_data
+source "${REPO_ROOT}/scripts/functions/shared/enginescript-permissions.sh"
 
 # cloudflare_curl: the email and key reach curl on standard input, never on its command line
 # shellcheck disable=SC2329  # called by cloudflare_curl
