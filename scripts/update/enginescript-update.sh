@@ -142,9 +142,13 @@ fi
 # config.php below.
 run_step "Admin Control Panel Update" /usr/local/bin/enginescript/scripts/install/tools/frontend/admin-control-panel-install.sh
 
-# Tiny File Manager is installed once; its EngineScript configuration follows each update
+# Tiny File Manager is installed once; its EngineScript configuration follows each update.
+# www-data owns the folder, so the file is written as www-data: a link planted at config.php is
+# replaced, where a root copy would write through it to the file it points at.
 if [[ -d "${TOOLS_DIR}/tinyfilemanager" ]]; then
-    cp -f /usr/local/bin/enginescript/config/var/www/admin/tools/tinyfilemanager/config.php "${TOOLS_DIR}/tinyfilemanager/config.php" 2>> "${ES_STEP_ERROR_LOG}"
+    replace_as_www_data "${TOOLS_DIR}/tinyfilemanager/config.php" \
+        < /usr/local/bin/enginescript/config/var/www/admin/tools/tinyfilemanager/config.php 2>> "${ES_STEP_ERROR_LOG}" \
+        || echo "Warning: Tiny File Manager's configuration was not updated." >&2
     print_last_errors
 fi
 
