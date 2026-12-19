@@ -318,6 +318,9 @@ check "staging: the copy is unpacked in the private staging area, then renamed i
   "$(grep -c 'private_staging_dir "${STAGING_DIR}"' "${STAGING_SCRIPT}"):$(grep -c 'mv -T "${work}" "${STAGING_ROOT}"' "${STAGING_SCRIPT}")" "1:1"
 check "Wordfence remediation runs as www-data" \
   "$(grep -cE '^\(cd / && run_as_www_data wordfence remediate ' "${REPO_ROOT}/scripts/functions/security/wordfence-cli-remediate.sh"):$(grep -cE '^wordfence remediate' "${REPO_ROOT}/scripts/functions/security/wordfence-cli-remediate.sh")" "1:0"
+UPDATE_SCRIPT="${REPO_ROOT}/scripts/update/enginescript-update.sh"
+check "EngineScript update: Tiny File Manager's config.php is written as www-data, with no root copy into the tools" \
+  "$(grep -c 'replace_as_www_data "${TOOLS_DIR}/tinyfilemanager/config.php"' "${UPDATE_SCRIPT}"):$(grep -cE '^ *(cp|install|mv)( .*)? "?\$\{TOOLS_DIR\}/' "${UPDATE_SCRIPT}")" "1:0"
 
 echo ""
 echo "======================================================="

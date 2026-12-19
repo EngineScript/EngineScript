@@ -4,6 +4,12 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-19
+
+### 🔒 SECURITY
+
+- **The EngineScript update no longer writes Tiny File Manager's settings file as root:** every update copied `config.php` into `/var/www/admin/tools/tinyfilemanager`, a folder owned by www-data, the user every site's PHP runs as. A hacked site could replace the file with a link to a system file such as `/etc/passwd`, and the next update, which runs daily with automatic updates on, overwrote that file and broke logins. The file is now written as www-data, which replaces a link instead of writing through it.
+
 ## 2026-12-18
 
 ### 🔒 SECURITY

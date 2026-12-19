@@ -92,6 +92,65 @@ jobs:
             grep "^${var_name}=" enginescript-variables.txt | cut -d'"' -f2
           }
 
+          # The name of the software a variable holds the version of, for the pull request's table
+          software_name() {
+            local var_name="$1"
+            case "$var_name" in
+              MARIADB_VER) echo "MariaDB" ;;
+              MARIADB_PREV_VER) echo "MariaDB (previous series)" ;;
+              ES_SE_PLUGIN_VER) echo "EngineScript Site Exporter (plugin)" ;;
+              ES_SO_PLUGIN_VER) echo "EngineScript Site Optimizer (plugin)" ;;
+              PCRE2_VER) echo "PCRE2" ;;
+              OPENSSL_VER) echo "OpenSSL" ;;
+              NGINX_VER) echo "NGINX Mainline" ;;
+              PHPMYADMIN_VER) echo "phpMyAdmin" ;;
+              ZLIB_VER) echo "zlib" ;;
+              ZLIB_NG_VER) echo "zlib-ng" ;;
+              ZLIB_RS_VER) echo "zlib-rs" ;;
+              NGINX_HEADER_VER) echo "NGINX Headers More module (headers-more-nginx-module)" ;;
+              NGINX_PURGE_VER) echo "NGINX Cache Purge module (ngx_cache_purge)" ;;
+              FONTAWESOME_VER) echo "Font Awesome" ;;
+              TINYFILEMANAGER_VER) echo "TinyFileManager" ;;
+              WP_CLI_VER) echo "WP-CLI" ;;
+              ACME_SH_VER) echo "acme.sh" ;;
+              *) echo "$var_name" ;;
+            esac
+          }
+
+          # The release notes of a new version, for the pull request's table. Headers More publishes
+          # tags only, so its link compares the two tags. Prints nothing for a version with
+          # characters a URL here should not carry.
+          # Usage: release_notes_url <variable> <new version> <current version>
+          release_notes_url() {
+            local var_name="$1" new_ver="$2" current_ver="$3"
+            [[ "$new_ver" =~ ^[A-Za-z0-9._-]+$ ]] || return 0
+            case "$var_name" in
+              MARIADB_VER | MARIADB_PREV_VER) echo "https://mariadb.com/docs/release-notes/community-server/${new_ver%.*}/${new_ver}" ;;
+              ES_SE_PLUGIN_VER) echo "https://github.com/EngineScript/enginescript-site-exporter/releases/tag/v${new_ver}" ;;
+              ES_SO_PLUGIN_VER) echo "https://github.com/EngineScript/enginescript-site-optimizer/releases/tag/v${new_ver}" ;;
+              PCRE2_VER) echo "https://github.com/PCRE2Project/pcre2/releases/tag/pcre2-${new_ver}" ;;
+              OPENSSL_VER) echo "https://github.com/openssl/openssl/releases/tag/openssl-${new_ver}" ;;
+              NGINX_VER) echo "https://github.com/nginx/nginx/releases/tag/release-${new_ver}" ;;
+              PHPMYADMIN_VER) echo "https://github.com/phpmyadmin/phpmyadmin/blob/RELEASE_${new_ver//./_}/ChangeLog" ;;
+              ZLIB_VER) echo "https://github.com/madler/zlib/releases/tag/v${new_ver}" ;;
+              ZLIB_NG_VER) echo "https://github.com/zlib-ng/zlib-ng/releases/tag/${new_ver}" ;;
+              ZLIB_RS_VER) echo "https://github.com/trifectatechfoundation/zlib-rs/releases/tag/${new_ver}" ;;
+              NGINX_HEADER_VER)
+                if [[ "$current_ver" =~ ^[0-9.]+$ ]]; then
+                  echo "https://github.com/openresty/headers-more-nginx-module/compare/v${current_ver}...v${new_ver}"
+                else
+                  echo "https://github.com/openresty/headers-more-nginx-module/tree/v${new_ver}"
+                fi
+                ;;
+              NGINX_PURGE_VER) echo "https://github.com/nginx-modules/ngx_cache_purge/releases/tag/${new_ver}" ;;
+              FONTAWESOME_VER) echo "https://github.com/FortAwesome/Font-Awesome/releases/tag/${new_ver}" ;;
+              TINYFILEMANAGER_VER) echo "https://github.com/prasathmani/tinyfilemanager/releases/tag/${new_ver}" ;;
+              WP_CLI_VER) echo "https://github.com/wp-cli/wp-cli/releases/tag/v${new_ver}" ;;
+              ACME_SH_VER) echo "https://github.com/acmesh-official/acme.sh/releases/tag/${new_ver}" ;;
+              *) return 0 ;;
+            esac
+          }
+
           # Function to check and update version
           check_version() {
             local var_name=$1
@@ -109,11 +168,15 @@ jobs:
               SOFTWARE_VERSIONS_CHANGED=true
               echo "::notice::${var_name} update available: ${current_ver} -> ${new_ver}"
 
-              # Add to changelog
+              # Add to changelog: the software's name and a link to the new version's release notes
+              local notes_url notes_cell="-" row
+              notes_url=$(release_notes_url "$var_name" "$new_ver" "$current_ver")
+              [[ -n "$notes_url" ]] && notes_cell="[Release notes](${notes_url})"
+              row="| $(software_name "$var_name") | ${current_ver} | **${new_ver}** | ${notes_cell} |"
               if [[ -z "$CHANGELOG_CONTENT" ]]; then
-                CHANGELOG_CONTENT="| ${var_name} | ${current_ver} | **${new_ver}** |"
+                CHANGELOG_CONTENT="$row"
               else
-                CHANGELOG_CONTENT="${CHANGELOG_CONTENT}\n| ${var_name} | ${current_ver} | **${new_ver}** |"
+                CHANGELOG_CONTENT="${CHANGELOG_CONTENT}\n${row}"
               fi
             else
               echo "::debug::No update needed for $var_name"
@@ -427,7 +490,7 @@ jobs:
 
           if ! git diff --quiet -- README.md notices.txt && [[ "$SOFTWARE_VERSIONS_CHANGED" != true ]]; then
             SOFTWARE_VERSIONS_CHANGED=true
-            CHANGELOG_CONTENT="| README (version table and notices) | out of date | **up to date** |"
+            CHANGELOG_CONTENT="| README (version table and notices) | out of date | **up to date** | - |"
           fi
 
           # The failed lookups, for the last step of the job
@@ -443,8 +506,8 @@ jobs:
             echo "changelog<<EOF" >> $GITHUB_OUTPUT
             echo "The following software versions have been updated:" >> $GITHUB_OUTPUT
             echo "" >> $GITHUB_OUTPUT
-            echo "| Software | Current | New |" >> $GITHUB_OUTPUT
-            echo "|----------|---------|-----|" >> $GITHUB_OUTPUT
+            echo "| Software | Current | New | Release notes |" >> $GITHUB_OUTPUT
+            echo "|----------|---------|-----|---------------|" >> $GITHUB_OUTPUT
             echo -e "$CHANGELOG_CONTENT" >> $GITHUB_OUTPUT
             echo "" >> $GITHUB_OUTPUT
             echo "EOF" >> $GITHUB_OUTPUT
