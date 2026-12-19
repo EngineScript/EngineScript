@@ -4,6 +4,12 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-18
+
+### 🔒 SECURITY
+
+- **The cache purge address now matches only paths that start with `/purge/`:** its pattern matched `/purge/` anywhere in a path, so a page such as `/blog/purge/` was answered by the purge address instead of WordPress, and anyone requesting it removed a cached page. Nginx Helper's purges (`/purge/<page>`) work as before. The EngineScript update changes the line in `/etc/nginx/globals/purge-cache.conf` once.
+
 ## 2026-12-17
 
 ### 🔒 SECURITY
