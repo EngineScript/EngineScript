@@ -94,7 +94,8 @@ jobs:
 
           # The name of the software a variable holds the version of, for the pull request's table
           software_name() {
-            case "$1" in
+            local var_name="$1"
+            case "$var_name" in
               MARIADB_VER) echo "MariaDB" ;;
               MARIADB_PREV_VER) echo "MariaDB (previous series)" ;;
               ES_SE_PLUGIN_VER) echo "EngineScript Site Exporter (plugin)" ;;
@@ -112,7 +113,7 @@ jobs:
               TINYFILEMANAGER_VER) echo "TinyFileManager" ;;
               WP_CLI_VER) echo "WP-CLI" ;;
               ACME_SH_VER) echo "acme.sh" ;;
-              *) echo "$1" ;;
+              *) echo "$var_name" ;;
             esac
           }
 
@@ -146,6 +147,7 @@ jobs:
               TINYFILEMANAGER_VER) echo "https://github.com/prasathmani/tinyfilemanager/releases/tag/${new_ver}" ;;
               WP_CLI_VER) echo "https://github.com/wp-cli/wp-cli/releases/tag/v${new_ver}" ;;
               ACME_SH_VER) echo "https://github.com/acmesh-official/acme.sh/releases/tag/${new_ver}" ;;
+              *) return 0 ;;
             esac
           }
 
