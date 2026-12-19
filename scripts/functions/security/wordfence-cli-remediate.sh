@@ -44,7 +44,21 @@ echo -e "\nStarting the remediate process...
 \n\nThis will take a while.\n\n"
 sleep 3
 
-wordfence remediate "/var/www/sites/${SELECTED_SITE}/html"
+# Remediation writes known files back to their original contents. It runs as www-data, which owns
+# the site's files: a file that the site swapped for a link then leads only where the site could
+# write anyway, not to a root file. Wordfence CLI reads its license from root's configuration
+# (wordfence configure); www-data gets a copy of that file for this run only. The site's code runs
+# as www-data too, so it could read the license while the remediation runs.
+WORDFENCE_CONFIG="/root/.config/wordfence/wordfence-cli.ini"
+WORDFENCE_ARGS=()
+if [[ -f "${WORDFENCE_CONFIG}" && ! -L "${WORDFENCE_CONFIG}" ]]; then
+  WORDFENCE_CONFIG_COPY="$(mktemp)" || exit 1
+  trap 'rm -f "${WORDFENCE_CONFIG_COPY}"' EXIT
+  cat "${WORDFENCE_CONFIG}" > "${WORDFENCE_CONFIG_COPY}" \
+    && chown root:www-data "${WORDFENCE_CONFIG_COPY}" && chmod 640 "${WORDFENCE_CONFIG_COPY}" || exit 1
+  WORDFENCE_ARGS=(--configuration "${WORDFENCE_CONFIG_COPY}")
+fi
+(cd / && run_as_www_data wordfence remediate "${WORDFENCE_ARGS[@]}" "/var/www/sites/${SELECTED_SITE}/html")
 
 # Ask user to acknowledge that the scan has completed before moving on
 echo ""

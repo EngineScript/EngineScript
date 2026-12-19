@@ -585,20 +585,33 @@ configure_cloudflare_settings() {
 
 
 #----------------------------------------------------------------------------------
+# Create a new site's folder, /var/www/sites/<domain>/html, owned by www-data
+#
+# A folder or link already at that name is refused: www-data owns /var/www/sites, so a site's PHP
+# could put a link there, and root would then create the new site's files wherever it led.
+# ES_SITES_DIR overrides /var/www/sites (for tests).
+create_site_folder() {
+  local site_dir="${ES_SITES_DIR:-/var/www/sites}/$1"
+
+  if [[ -e "${site_dir}" || -L "${site_dir}" ]]; then
+    echo "Error: ${site_dir} already exists. Remove it, then try again." >&2
+    return 1
+  fi
+  mkdir -m 755 "${site_dir}" && mkdir -m 755 "${site_dir}/html" \
+    && chown www-data:www-data "${site_dir}/html" "${site_dir}"
+}
+
+
+#----------------------------------------------------------------------------------
 # Create extra WordPress directories
-# WordPress often doesn't include these directories by default, despite them being used or checked in the Health Check plugin
+# WordPress often doesn't include these directories by default, despite them being used or checked in the Health Check plugin.
+# They are made as www-data, which owns the site's files: a wp-content that is a link (from an
+# imported archive, or put there by a site's PHP) then leads only where www-data could write.
 create_extra_wp_dirs() {
-  local SITE_URL="$1"
+  local content="${ES_SITES_DIR:-/var/www/sites}/$1/html/wp-content"
 
-  # Create Fonts Directories
-  mkdir -p "/var/www/sites/${SITE_URL}/html/wp-content/fonts"
-  mkdir -p "/var/www/sites/${SITE_URL}/html/wp-content/uploads/fonts"
-
-  # Create Languages Directory
-  mkdir -p "/var/www/sites/${SITE_URL}/html/wp-content/languages"
-
-  # Create Upgrade Temp Backup Directory
-  mkdir -p "/var/www/sites/${SITE_URL}/html/wp-content/upgrade-temp-backup"
+  (cd / && run_as_www_data mkdir -p -- "${content}/fonts" "${content}/uploads/fonts" \
+    "${content}/languages" "${content}/upgrade-temp-backup")
 }
 
 
@@ -645,7 +658,7 @@ configure_redis() {
 
   # Set Redis Prefix
   REDISPREFIX="es_$(printf '%s' "${SITE_URL}" | sha1sum | cut -c1-12)"
-  sed -i "s|SEDREDISPREFIX|${REDISPREFIX}|g" "${WP_CONFIG_PATH}"
+  sed_in_place "${WP_CONFIG_PATH}" "s|SEDREDISPREFIX|${REDISPREFIX}|g"
 }
 
 
@@ -656,10 +669,10 @@ configure_wpconfig_settings() {
   local WP_CONFIG_PATH="$2"
   
   # WP Scan API Token
-  sed -i "s|SEDWPSCANAPI|${WPSCANAPI}|g" "${WP_CONFIG_PATH}"
+  sed_in_place "${WP_CONFIG_PATH}" "s|SEDWPSCANAPI|${WPSCANAPI}|g"
 
   # WP Recovery Email
-  sed -i "s|SEDWPRECOVERYEMAIL|${WP_RECOVERY_EMAIL}|g" "${WP_CONFIG_PATH}"
+  sed_in_place "${WP_CONFIG_PATH}" "s|SEDWPRECOVERYEMAIL|${WP_RECOVERY_EMAIL}|g"
 }
 
 
@@ -697,13 +710,47 @@ fetch_wp_salts() {
 
 #----------------------------------------------------------------------------------
 # Create robots.txt file
+# The template is filled in as root and written into the site as www-data (replace_as_www_data):
+# a robots.txt that is a link, from an imported archive or put there by a site's PHP, is replaced,
+# not written through. ES_WP_TEMPLATES overrides the templates' folder (for tests).
 create_robots_txt() {
   local SITE_URL="$1"
   local WP_ROOT_PATH="$2"
-  
-  # Create robots.txt
-  cp -rf "/usr/local/bin/enginescript/config/var/www/wordpress/robots.txt" "${WP_ROOT_PATH}/robots.txt"
-  sed -i "s|SEDURL|${SITE_URL}|g" "${WP_ROOT_PATH}/robots.txt"
+  local template="${ES_WP_TEMPLATES:-/usr/local/bin/enginescript/config/var/www/wordpress}/robots.txt"
+
+  sed "s|SEDURL|${SITE_URL}|g" "${template}" | replace_as_www_data "${WP_ROOT_PATH}/robots.txt"
+}
+
+
+#----------------------------------------------------------------------------------
+# A site's wp-config.php is built where only root can reach it, then put in the site as www-data
+#
+# The site's folder belongs to www-data. Built there by path, as root, a wp-config.php that a
+# site's PHP swapped for a link would lead root's copy to overwrite a root file, or lead sed -i to
+# copy a root file (the install options, /etc/shadow) into the site. The draft is in a new folder
+# that only root can open, and install_wp_config writes it into the site, readable by www-data
+# only, and removes the draft.
+# Usage: draft="$(new_wp_config_draft)" ... edits of "${draft}" ... install_wp_config "${draft}" <html folder>
+new_wp_config_draft() {
+  local dir template="${ES_WP_TEMPLATES:-/usr/local/bin/enginescript/config/var/www/wordpress}/wp-config.php"
+  dir="$(mktemp -d)" || return 1
+  if ! cp -- "${template}" "${dir}/wp-config.php"; then
+    rm -rf "${dir}"
+    return 1
+  fi
+  echo "${dir}/wp-config.php"
+}
+
+install_wp_config() {
+  local draft="$1" html="$2" status=0 dir
+  if [[ "${draft}" != /*/wp-config.php || ! -f "${draft}" ]]; then
+    echo "Error: ${draft} is not a wp-config.php draft (new_wp_config_draft)." >&2
+    return 1
+  fi
+  replace_private_as_www_data "${html}/wp-config.php" < "${draft}" || status=1
+  dir="${draft%/wp-config.php}"
+  rm -rf -- "${dir:?}"
+  return "${status}"
 }
 
 

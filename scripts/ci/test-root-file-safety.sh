@@ -231,6 +231,94 @@ printf 'setting=2\n' | write_as_www_data "${WORK}/site.ini"
 check "write_as_www_data writes the file" "$(cat "${WORK}/site.ini")" "setting=2"
 check "it writes as www-data from /" "$(tail -n 1 "${WORK}/www-data-calls")" "/ tee -- ${WORK}/site.ini"
 
+echo "Replacing a file as www-data (replace_as_www_data, replace_private_as_www_data, sed_in_place)"
+# A file only root may change, and a site file that a site's PHP swapped for a link to it
+printf 'root:x:0:0\n' > "${WORK}/root-file"
+mkdir -p "${WORK}/site/html"
+ln -s "${WORK}/root-file" "${WORK}/site/html/robots.txt"
+printf 'new\n' | replace_as_www_data "${WORK}/site/html/robots.txt"
+check "the link is replaced by a file with the new content" \
+  "$(test -L "${WORK}/site/html/robots.txt" && echo link || cat "${WORK}/site/html/robots.txt")" "new"
+check "and the file it pointed to is not changed" "$(cat "${WORK}/root-file")" "root:x:0:0"
+check "it runs as www-data from /" "$(tail -n 1 "${WORK}/www-data-calls" | cut -d ' ' -f 1-2)" "/ sh"
+ln -s "${WORK}/root-file" "${WORK}/site/html/wp-config.php"
+printf 'secret\n' | replace_private_as_www_data "${WORK}/site/html/wp-config.php"
+check "the private version makes a file only its owner can read, in place of the link" \
+  "$(test -L "${WORK}/site/html/wp-config.php" && echo link || stat -c %a "${WORK}/site/html/wp-config.php"):$(cat "${WORK}/root-file")" \
+  "600:root:x:0:0"
+printf 'a\n' > "${WORK}/draft"
+: > "${WORK}/www-data-calls"
+sed_in_place "${WORK}/draft" 's/a/b/'
+check "sed_in_place edits a file outside /var/www as root" "$(cat "${WORK}/draft"):$(wc -l < "${WORK}/www-data-calls" | tr -d ' ')" "b:0"
+run_as_www_data() { echo "$(pwd) $*" >> "${WORK}/www-data-calls"; }
+sed_in_place /var/www/sites/example.com/html/wp-config.php -e 's/a/b/'
+check "and a file in /var/www as www-data, from /" "$(tail -n 1 "${WORK}/www-data-calls")" \
+  "/ sed -i -e s/a/b/ -- /var/www/sites/example.com/html/wp-config.php"
+run_as_www_data() { echo "$(pwd) $*" >> "${WORK}/www-data-calls"; "$@"; }
+
+echo "A new site's files (create_site_folder, create_extra_wp_dirs, create_robots_txt, wp-config.php)"
+source "${REPO_ROOT}/scripts/functions/shared/enginescript-shared-vhost.sh"
+export ES_SITES_DIR="${WORK}/sites" ES_WP_TEMPLATES="${REPO_ROOT}/config/var/www/wordpress"
+mkdir -p "${ES_SITES_DIR}"
+: > "${WORK}/chown-calls"
+holds "create_site_folder makes the site's folder" create_site_folder example.com
+check "with html in it, both 755 and given to www-data" \
+  "$(stat -c %a "${ES_SITES_DIR}/example.com" "${ES_SITES_DIR}/example.com/html" | tr '\n' ' ')$(cut -d ' ' -f 1 "${WORK}/chown-calls")" \
+  "755 755 www-data:www-data"
+lacks "a site folder that already exists is refused" create_site_folder example.com
+ln -s "${WORK}/planted-home" "${ES_SITES_DIR}/linked.com"
+lacks "so is a link at its name" create_site_folder linked.com
+ln -s "${WORK}/nowhere" "${ES_SITES_DIR}/dangling.com"
+lacks "even one that leads nowhere" create_site_folder dangling.com
+HTML="${ES_SITES_DIR}/example.com/html"
+
+mkdir -p "${WORK}/elsewhere"
+ln -s "${WORK}/elsewhere" "${HTML}/wp-content"
+: > "${WORK}/www-data-calls"
+create_extra_wp_dirs example.com
+check "the extra WordPress folders are made as www-data" \
+  "$(cut -d ' ' -f 1-3 "${WORK}/www-data-calls"):$(cd "${WORK}/elsewhere" && find . -mindepth 1 -type d | sort | tr '\n' ' ')" \
+  "/ mkdir -p:./fonts ./languages ./upgrade-temp-backup ./uploads ./uploads/fonts "
+rm -f "${HTML}/wp-content"
+
+ln -s "${WORK}/root-file" "${HTML}/robots.txt"
+create_robots_txt example.com "${HTML}"
+check "robots.txt is written in place of a link, and names the site" \
+  "$(test -L "${HTML}/robots.txt" && echo link || grep -c 'example.com' "${HTML}/robots.txt"):$(grep -c SEDURL "${HTML}/robots.txt"):$(cat "${WORK}/root-file")" \
+  "$(grep -c SEDURL "${ES_WP_TEMPLATES}/robots.txt"):0:root:x:0:0"
+
+DRAFT="$(new_wp_config_draft)"
+check "the wp-config.php draft is the template, in a folder only root can open" \
+  "$(cmp -s "${DRAFT}" "${ES_WP_TEMPLATES}/wp-config.php" && echo same):$(stat -c %a "$(dirname "${DRAFT}")")" "same:700"
+sed -i 's/SEDWPDB/example_db/' "${DRAFT}"
+ln -s "${WORK}/root-file" "${HTML}/wp-config.php"
+holds "install_wp_config puts it in the site" install_wp_config "${DRAFT}" "${HTML}"
+check "in place of a link, readable by its owner only, with the edits" \
+  "$(test -L "${HTML}/wp-config.php" && echo link || stat -c %a "${HTML}/wp-config.php"):$(grep -c example_db "${HTML}/wp-config.php"):$(cat "${WORK}/root-file")" \
+  "600:1:root:x:0:0"
+check "and removes the draft's folder" "$(test -e "$(dirname "${DRAFT}")" && echo kept || echo removed)" "removed"
+mkdir -p "${WORK}/keep"
+lacks "a path that is not a draft is refused" install_wp_config "" "${HTML}"
+lacks "nor one that is not wp-config.php" install_wp_config "${WORK}/keep" "${HTML}"
+check "and nothing is removed" "$(test -d "${WORK}/keep" && echo kept)" "kept"
+unset ES_SITES_DIR ES_WP_TEMPLATES
+
+echo "Create Domain, Import Domain, staging, and Wordfence remediation write site files as www-data"
+for script in vhost-install.sh vhost-import.sh; do
+  check "${script}: wp-config.php is built as a draft and put in place as www-data" \
+    "$(grep -c 'WP_CONFIG_DRAFT="$(new_wp_config_draft)"' "${REPO_ROOT}/scripts/functions/vhost/${script}"):$(grep -c 'install_wp_config "${WP_CONFIG_DRAFT}"' "${REPO_ROOT}/scripts/functions/vhost/${script}"):$(grep -cE '^ *(cp|sed -i|configure_redis|fetch_wp_salts|configure_wpconfig_settings) .*(html|TARGET_WP_PATH\})/wp-config\.php|^ *"\$\{TARGET_WP_PATH\}/wp-config\.php"' "${REPO_ROOT}/scripts/functions/vhost/${script}")" \
+    "1:1:0"
+  check "${script}: the site's folder is made with create_site_folder" \
+    "$(grep -c 'create_site_folder' "${REPO_ROOT}/scripts/functions/vhost/${script}")" "1"
+done
+STAGING_SCRIPT="${REPO_ROOT}/scripts/functions/vhost/vhost-staging.sh"
+check "staging: no root write, sed -i, or chmod on the copy's files" \
+  "$(grep -cE '> "\$\{STAGING_ROOT\}|^ *(sed -i|chmod|mkdir -p) .*STAGING_ROOT\}/' "${STAGING_SCRIPT}")" "0"
+check "staging: the copy is unpacked in the private staging area, then renamed into place" \
+  "$(grep -c 'private_staging_dir "${STAGING_DIR}"' "${STAGING_SCRIPT}"):$(grep -c 'mv -T "${work}" "${STAGING_ROOT}"' "${STAGING_SCRIPT}")" "1:1"
+check "Wordfence remediation runs as www-data" \
+  "$(grep -cE '^\(cd / && run_as_www_data wordfence remediate ' "${REPO_ROOT}/scripts/functions/security/wordfence-cli-remediate.sh"):$(grep -cE '^wordfence remediate' "${REPO_ROOT}/scripts/functions/security/wordfence-cli-remediate.sh")" "1:0"
+
 echo ""
 echo "======================================================="
 echo "  RESULTS: ${TESTS_PASSED} passed, ${TESTS_FAILED} failed"

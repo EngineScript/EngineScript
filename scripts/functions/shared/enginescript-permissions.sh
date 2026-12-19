@@ -50,6 +50,37 @@ function write_as_www_data() {
     (cd / && run_as_www_data tee -- "$1" > /dev/null)
 }
 
+# Replace a file with standard input, as www-data. The file, or a link in its place, is removed
+# first, so the new file is made at the path itself, not where a link led (an imported archive's
+# robots.txt can be a link into another site). The private version makes a file only its owner
+# can read (wp-config.php). Return the status of rm or cat.
+# Usage: replace_as_www_data <file> < <content>
+#        replace_private_as_www_data <file> < <content>
+function replace_as_www_data() {
+    # shellcheck disable=SC2016  # $1 is the inner shell's argument
+    (cd / && run_as_www_data sh -c 'rm -f -- "$1" && cat > "$1"' sh "$1")
+}
+
+function replace_private_as_www_data() {
+    # shellcheck disable=SC2016  # $1 is the inner shell's argument
+    (cd / && run_as_www_data sh -c 'umask 077 && rm -f -- "$1" && cat > "$1"' sh "$1")
+}
+
+# Usage: sed_in_place <file> <sed arguments>...
+# sed -i on a file: as www-data when the file is in /var/www, whose folders www-data owns (a
+# link there then leads only where www-data could write, and sed -i cannot copy a root file's
+# contents into the site), as root anywhere else, such as a draft root builds in a folder of its
+# own.
+function sed_in_place() {
+    local file="$1"
+    shift
+    if [[ "${file}" == /var/www/* ]]; then
+        (cd / && run_as_www_data sed -i "$@" -- "${file}")
+    else
+        sed -i "$@" -- "${file}"
+    fi
+}
+
 
 # ----------------------------------------------------------------
 # Give a folder to www-data, with directories at 755 and files at 644

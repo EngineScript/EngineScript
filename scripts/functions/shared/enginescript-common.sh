@@ -373,6 +373,10 @@ function replace_install_state_file() {
 # globals/php-fpm.conf). Used when a site is removed or set up, so a domain that is set up again
 # does not serve the cached pages of the site it had before. Pages cached for www.<domain>, the
 # address of an imported site that kept www, go too.
+#
+# The search and the delete run as www-data, which owns the cache (Nginx writes it). A site's
+# PHP runs as www-data too, and could swap a cache folder for a link between the two: the delete
+# then reaches only what www-data could delete anyway, not a root file.
 # Usage: clear_site_nginx_cache <domain>
 function clear_site_nginx_cache() {
     local domain="$1"
@@ -381,7 +385,8 @@ function clear_site_nginx_cache() {
     if [[ -z "${domain}" || ! -d "${cache_dir}" ]]; then
         return 0
     fi
-    grep -rlaZ -E "^KEY: [a-z]+[A-Z]+(www\\.)?${domain//./\\.}/" "${cache_dir}" 2> /dev/null | xargs -0 -r rm -f
+    (cd / && run_as_www_data grep -rlaZ -E -e "^KEY: [a-z]+[A-Z]+(www\\.)?${domain//./\\.}/" -- "${cache_dir}" 2> /dev/null \
+        | run_as_www_data xargs -0 -r rm -f --)
 }
 
 
@@ -2210,7 +2215,8 @@ function assign_site_redis_database() {
         set_redis_database_count $((count * 2))
     fi
 
-    sed -i "s/^\([[:space:]]*define([[:space:]]*['\"]WP_REDIS_DATABASE['\"][[:space:]]*,[[:space:]]*\)[0-9]\{1,\}/\1${number}/" "${wp_config}"
+    # A site's own wp-config.php is edited as www-data (sed_in_place), a draft as root
+    sed_in_place "${wp_config}" "s/^\([[:space:]]*define([[:space:]]*['\"]WP_REDIS_DATABASE['\"][[:space:]]*,[[:space:]]*\)[0-9]\{1,\}/\1${number}/"
     if [[ "$(get_site_redis_database "${wp_config}")" != "${number}" ]]; then
         echo "Error: Could not set WP_REDIS_DATABASE in ${wp_config}." >&2
         return 1
@@ -2971,11 +2977,30 @@ function clean_directory() {
 
 
 # ----------------------------------------------------------------
-# Install beside, then swap. The build function fills a new, empty staging folder next to the
-# target (a private dot folder in the same parent, so the swap is a rename); only when it returns
-# 0 does the staging folder replace the target (replace_directory). When it fails, the staging
-# folder is removed and the installed copy is left as it was. The build function prints its own
-# error. Returns 1 when the target was not replaced.
+# A new, empty folder that only root can open, on the same filesystem as <folder>, so that what
+# root builds in it can be renamed into <folder>. The admin tools and the sites are in folders
+# that www-data owns: a staging folder there could be swapped for a site's own folder or a link,
+# and root's copies and edits would follow it. ES_PRIVATE_STAGING overrides
+# /var/lib/enginescript/staging (for tests). Prints the folder; returns 1, printing nothing,
+# when the staging area cannot be made, is not root's own folder, or is on another filesystem.
+# Usage: private_staging_dir <folder the result is renamed into> <name>
+function private_staging_dir() {
+    local parent="$1" name="$2" root="${ES_PRIVATE_STAGING:-/var/lib/enginescript/staging}"
+    if [[ -L "${root}" ]] || ! install -d -m 700 "${root}" 2> /dev/null \
+        || [[ "$(stat -c %u "${root}")" != "$(id -u)" ]] \
+        || [[ "$(stat -c %d "${root}")" != "$(stat -c %d "${parent}" 2> /dev/null)" ]]; then
+        return 1
+    fi
+    mktemp -d "${root}/${name}.XXXXXX"
+}
+
+
+# ----------------------------------------------------------------
+# Install beside, then swap. The build function fills a new, empty staging folder that only root
+# can open, on the target's filesystem (private_staging_dir), so the swap is a rename; only when
+# it returns 0 does the staging folder replace the target (replace_directory). When it fails, the
+# staging folder is removed and the installed copy is left as it was. The build function prints
+# its own error. Returns 1 when the target was not replaced.
 # Usage: install_beside <target folder> "<name for messages>" <build function> [arguments]
 #        (called as: <build function> <staging folder> [arguments])
 function install_beside() {
@@ -2983,8 +3008,12 @@ function install_beside() {
     shift 3
     parent="$(dirname "${target}")"
     mkdir -p "${parent}" || { echo "Error: Failed to create ${parent}" >&2; return 1; }
-    new_dir="$(mktemp -d "${parent}/.$(basename "${target}")-new.XXXXXX")" \
-        || { echo "Error: Failed to create a staging folder in ${parent}" >&2; return 1; }
+    # Built where only root can reach it (private_staging_dir), then renamed into place
+    if ! new_dir="$(private_staging_dir "${parent}" "$(basename "${target}")")"; then
+        echo "Warning: ${parent} is not on the same filesystem as ${ES_PRIVATE_STAGING:-/var/lib/enginescript/staging}, so ${label} is built beside it, where www-data can reach the build." >&2
+        new_dir="$(mktemp -d "${parent}/.$(basename "${target}")-new.XXXXXX")" \
+            || { echo "Error: Failed to create a staging folder in ${parent}" >&2; return 1; }
+    fi
     if ! "${build}" "${new_dir}" "$@"; then
         rm -rf "${new_dir:?}"
         echo "${label} was not changed." >&2
