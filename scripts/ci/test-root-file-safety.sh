@@ -10,8 +10,12 @@
 # release and package steps may run WP-CLI as root, and the doctor scan runs as www-data.
 # run_as_www_data must give the command a new environment, without root's exported values such as
 # the Cloudflare key. read_as_www_data and write_as_www_data must reach the file only through
-# run_as_www_data. chown, WP-CLI, runuser, getent, and later run_as_www_data are stand-ins, so the
-# test runs without root. Needs openssl and php.
+# run_as_www_data. set_www_data_tree must refuse a folder reached through a link; EngineScript's
+# plugins are unpacked and swapped in as www-data; downloaded salts must be exactly WordPress's
+# eight lines; run_as_www_data must close root's lock files; the disk benchmark writes a new file
+# as the folder's owner; php-fpm-check.php gives up on a reply that is too large or too slow.
+# chown, WP-CLI, runuser, getent, and later run_as_www_data are stand-ins, so the test runs without
+# root. Needs openssl, php, zip, and unzip.
 
 # shellcheck disable=SC2034  # ADMIN_CONTROL_PANEL_* are read by write_admin_login (enginescript-common.sh)
 set -euo pipefail
@@ -321,6 +325,162 @@ check "Wordfence remediation runs as www-data" \
 UPDATE_SCRIPT="${REPO_ROOT}/scripts/update/enginescript-update.sh"
 check "EngineScript update: Tiny File Manager's config.php is written as www-data, with no root copy into the tools" \
   "$(grep -c 'replace_as_www_data "${TOOLS_DIR}/tinyfilemanager/config.php"' "${UPDATE_SCRIPT}"):$(grep -cE '^ *(cp|install|mv)( .*)? "?\$\{TOOLS_DIR\}/' "${UPDATE_SCRIPT}")" "1:0"
+
+echo "Giving a folder to www-data (set_www_data_tree)"
+chown() { echo "$(pwd) $*" >> "${WORK}/chown-calls"; }
+: > "${WORK}/chown-calls"
+mkdir -p "${WORK}/tree/site/html" "${WORK}/tree/target/html"
+holds "set_www_data_tree gives a folder to www-data" set_www_data_tree "${WORK}/tree/site/html"
+check "chown -R runs on . from inside the folder" "$(cat "${WORK}/chown-calls")" "${WORK}/tree/site/html -R www-data:www-data ."
+mv "${WORK}/tree/site" "${WORK}/tree/site.moved"
+ln -s "${WORK}/tree/target" "${WORK}/tree/site"
+: > "${WORK}/chown-calls"
+lacks "a folder whose path leads through a link is refused" set_www_data_tree "${WORK}/tree/site/html"
+check "and nothing is given to www-data" "$(cat "${WORK}/chown-calls")" ""
+check "the daily permissions job goes through it" \
+  "$(grep -c 'set_www_data_tree "/var/www/sites/$i/html"' "${REPO_ROOT}/scripts/functions/cron/permissions.sh")" "1"
+
+echo "Log, Redis, and backup folders: no root chown or chmod that follows a link"
+PERMS="${REPO_ROOT}/scripts/functions/shared/enginescript-permissions.sh"
+check "the log folders go to root with chown -R before anything else is changed" \
+  "$(grep -A2 'for log_dir in /var/log/nginx /var/log/domains' "${PERMS}" | grep -c 'chown -R root:root "${log_dir}"')" "1"
+check "with no find -exec chown on their directories" "$(grep -c 'find "${log_dir}" -type d -exec chown' "${PERMS}")" "0"
+check "Redis's folders: chown -R, then chmod as redis" \
+  "$(grep -cE '^ +chown -R redis:(redis|adm) /var/(lib|log)/redis$' "${PERMS}"):$(grep -c 'runuser -u redis -- find /var/' "${PERMS}"):$(grep -cE '^ +find /var/(lib|log)/redis .*-exec (chown|chmod)' "${PERMS}")" \
+  "2:3:0"
+check "the daily backup reads wp-config.php as www-data" \
+  "$(grep -c 'run_as_www_data timeout 60 cat -- "${site_root}/wp-config.php"' "${REPO_ROOT}/scripts/functions/backup/enginescript-backup.sh"):$(grep -c 'es_compress < "${site_root}' "${REPO_ROOT}/scripts/functions/backup/enginescript-backup.sh")" \
+  "1:0"
+
+echo "EngineScript's plugins are unpacked and swapped in as www-data (install_plugin_as_www_data)"
+PLUG="${WORK}/plugins"
+mkdir -p "${PLUG}/es-test" "${WORK}/zip-source/es-test"
+echo old > "${PLUG}/es-test/old.php"
+echo new > "${WORK}/zip-source/es-test/new.php"
+chmod 600 "${WORK}/zip-source/es-test/new.php"
+(cd "${WORK}/zip-source" && zip -qr "${WORK}/es-test.zip" es-test)
+: > "${WORK}/www-data-calls"
+holds "the new copy is swapped in" install_plugin_as_www_data "${WORK}/es-test.zip" "${PLUG}" es-test
+check "with only the new files, at 644, and no unpacking folder left" \
+  "$(ls "${PLUG}/es-test") $(stat -c %a "${PLUG}/es-test/new.php") $(find "${PLUG}" -mindepth 1 -maxdepth 1 -name '.*' | wc -l | tr -d ' ')" \
+  "new.php 644 0"
+check "it runs as www-data, from /" "$(head -n 1 "${WORK}/www-data-calls" | cut -d ' ' -f 1-3)" "/ sh -c"
+printf 'not a zip' > "${WORK}/bad.zip"
+lacks "a zip that does not unpack is refused" install_plugin_as_www_data "${WORK}/bad.zip" "${PLUG}" es-test
+check "and the installed copy stays" "$(ls "${PLUG}/es-test") $(find "${PLUG}" -mindepth 1 -maxdepth 1 -name '.*' | wc -l | tr -d ' ')" "new.php 0"
+(cd "${WORK}/zip-source" && mv es-test other && zip -qr "${WORK}/other.zip" other)
+lacks "so is a zip without the plugin's folder" install_plugin_as_www_data "${WORK}/other.zip" "${PLUG}" es-test
+check "install_enginescript_plugins swaps through it, with no root unpack in the site" \
+  "$(sed -n '/^function install_enginescript_plugins/,/^}/p' "${REPO_ROOT}/scripts/functions/shared/enginescript-common.sh" | grep -cE 'install_plugin_as_www_data|replace_directory|set_www_data_tree|unzip -q')" "1"
+
+echo "WordPress salts (valid_wp_salts, fetch_wp_salts)"
+SALT_VALUE='A1!#$%&()*+,-./:;<=>?@[]^_`{|}~ zZ'
+SALT_VALUE="${SALT_VALUE}${SALT_VALUE}"
+SALT_VALUE="${SALT_VALUE:0:64}"
+SALTS=""
+for name in AUTH_KEY SECURE_AUTH_KEY LOGGED_IN_KEY NONCE_KEY AUTH_SALT SECURE_AUTH_SALT LOGGED_IN_SALT NONCE_SALT; do
+  SALTS+="$(printf "define('%s',%*s'%s');" "${name}" "$((18 - ${#name}))" '' "${SALT_VALUE}")"$'\n'
+done
+SALTS="${SALTS%$'\n'}"
+holds "the eight lines api.wordpress.org writes pass" valid_wp_salts "${SALTS}"
+lacks "a line holding only a dot (the end of ed's input) and a command after it are refused" valid_wp_salts "${SALTS}"$'\n.\n!touch /tmp/es-salt-test'
+lacks "so is an ed command in place of a line" valid_wp_salts "$(sed '3s/.*/!touch \/tmp\/es-salt-test/' <<< "${SALTS}")"
+lacks "seven lines" valid_wp_salts "$(head -n 7 <<< "${SALTS}")"
+lacks "a name twice" valid_wp_salts "$(sed '2s/SECURE_AUTH_KEY/AUTH_KEY/' <<< "${SALTS}")"
+lacks "a quote in a value" valid_wp_salts "$(sed "1s/A1/A'/" <<< "${SALTS}")"
+lacks "a value that is not 64 characters long" valid_wp_salts "$(sed '1s/A1/A/' <<< "${SALTS}")"
+printf '<?php\n/* put your unique phrase here */\n' > "${WORK}/salt-config.php"
+cp "${WORK}/salt-config.php" "${WORK}/salt-config.before"
+curl() { printf '%s\n.\n!touch %s/salt-ran\n' "$(head -n 7 <<< "${SALTS}")" "${WORK}"; }
+sleep() { :; }
+# fetch_wp_salts ends the script when it gives up, so it runs in a subshell here
+in_subshell() { ("$@"); }
+lacks "fetch_wp_salts gives up on a reply that is not the salts" in_subshell fetch_wp_salts "${WORK}/salt-config.php"
+check "and neither runs it nor changes wp-config.php" \
+  "$(test -e "${WORK}/salt-ran" && echo ran)$(cmp -s "${WORK}/salt-config.php" "${WORK}/salt-config.before" && echo same)" "same"
+curl() { printf '%s\n' "${SALTS}"; }
+holds "it applies the real salts" in_subshell fetch_wp_salts "${WORK}/salt-config.php"
+check "in place of the placeholder" \
+  "$(grep -c "^define('" "${WORK}/salt-config.php"):$(grep -c 'put your unique phrase here' "${WORK}/salt-config.php" || true)" "8:0"
+unset -f curl sleep
+printf "<?php\n// before\ndefine( 'AUTH_KEY', 'put your unique phrase here' );\ndefine( 'NONCE_SALT', 'put your unique phrase here' );\n// after\n" > "${WORK}/salt-config.php"
+holds "apply_wp_salts puts the salts where the first placeholder was" apply_wp_salts "${WORK}/salt-config.php" "${SALTS}"
+check "between the lines around the placeholders, with nothing else changed" \
+  "$(sed -n '2p;11p' "${WORK}/salt-config.php" | tr '\n' ' ')$(sed -n '3,10p' "${WORK}/salt-config.php" | cmp -s - <(printf '%s\n' "${SALTS}") && echo same)" \
+  "// before // after same"
+cp "${WORK}/salt-config.php" "${WORK}/salt-config.before"
+lacks "a file with no placeholder is refused" apply_wp_salts "${WORK}/salt-config.php" "${SALTS}"
+check "and left as it was, with no temporary file" \
+  "$(cmp -s "${WORK}/salt-config.php" "${WORK}/salt-config.before" && echo same) $(find "${WORK}" -maxdepth 1 -name 'salt-config.php.*' | wc -l | tr -d ' ')" "same 0"
+check "no script runs ed" "$(grep -rlE '\| *ed( |$)|^ *ed -' --include='*.sh' "${REPO_ROOT}/scripts" | grep -v '/scripts/ci/' || true)" ""
+
+echo "Root's lock files do not reach www-data's commands (acquire_lock, run_as_www_data)"
+LOCK_STATE="$(
+  ES_LOCK_DIR="${WORK}" acquire_lock audit-test
+  LOCK_FD="${ES_LOCK_FDS##* }"
+  source "${REPO_ROOT}/scripts/functions/shared/enginescript-permissions.sh"
+  getent() { echo "www-data:x:33:33::/var/www:/usr/sbin/nologin"; }
+  runuser() { if [[ -e "/proc/${BASHPID}/fd/${LOCK_FD}" ]]; then echo open; else echo closed; fi; }
+  printf '%s %s ' "$(readlink "/proc/${BASHPID}/fd/${LOCK_FD}")" "$(run_as_www_data true)"
+  ES_LOCK_FDS="" run_as_www_data true
+)"
+check "acquire_lock records its lock file; run_as_www_data closes it, and only it" \
+  "${LOCK_STATE}" "${WORK}/enginescript-audit-test.lock closed open"
+
+echo "The disk benchmark writes as the folder's owner, in a new file (tuning_benchmark_disk)"
+BENCH="$(
+  mkdir -p "${WORK}/mysql"
+  ln -s "${WORK}/bench-victim" "${WORK}/mysql/.enginescript-fio-test"
+  stat() { echo mysql; }
+  runuser() { echo "$1 $2 ${4}" >> "${WORK}/runuser-calls"; shift 3; "$@"; }
+  fio() {
+    local arg
+    for arg in "$@"; do [[ "${arg}" == --filename=* ]] && echo "${arg#--filename=}" > "${WORK}/fio-file"; done
+    printf 'x;%.0s' {1..48}; echo 2000
+  }
+  tuning_set_value() { echo "$1=$2"; }
+  tuning_benchmark_disk "${WORK}/mysql" 2> /dev/null | tail -n 1
+)"
+check "innodb_io_capacity is half the measured rate" "${BENCH}" "MARIADB_IO_CAPACITY=1000"
+check "fio wrote a new file, not the fixed name, and it is removed" \
+  "$(grep -c "^${WORK}/mysql/.enginescript-fio-test\.......$" "${WORK}/fio-file"):$(find "${WORK}/mysql" -mindepth 1 | wc -l | tr -d ' ')" "1:1"
+check "the file is made, written, and removed as mysql" "$(sort -u "${WORK}/runuser-calls" | tr '\n' ',')" \
+  "-u mysql fio,-u mysql mktemp,-u mysql rm,"
+
+echo "The PHP-FPM check gives up on a reply that never ends (php-fpm-check.php)"
+cat > "${WORK}/fcgi-peer.php" << 'PHP'
+<?php
+// A peer on the PHP-FPM socket: "flood" sends output records without end, "silent" never answers
+[$path, $mode] = [$argv[1], $argv[2]];
+$server = stream_socket_server('unix://' . $path, $code, $message);
+$client = stream_socket_accept($server, 20);
+fread($client, 8192);
+if ($mode === 'flood') {
+    $record = pack('CCnnCx', 1, 6, 1, 65535, 0) . str_repeat('x', 65535);
+    for ($i = 0; $i < 64; $i++) {
+        if (@fwrite($client, $record) === false) {
+            break;
+        }
+    }
+} else {
+    sleep(20);
+}
+PHP
+fcgi_peer() {
+  local mode="$1" socket="${WORK}/fcgi-${1}.sock" pid start status=0
+  php "${WORK}/fcgi-peer.php" "${socket}" "${mode}" &
+  pid=$!
+  for _ in {1..50}; do [[ -S "${socket}" ]] && break; command sleep 0.1; done
+  start="${SECONDS}"
+  ES_PHP_CHECK_DEADLINE=2 timeout 15 php "${REPO_ROOT}/scripts/functions/shared/php-fpm-check.php" "${socket}" /x.php > /dev/null 2>&1 || status=$?
+  echo "${status}:$((SECONDS - start < 6 ? 1 : 0))"
+  kill "${pid}" 2> /dev/null || true
+  wait "${pid}" 2> /dev/null || true
+}
+check "a reply larger than 1 MB ends the check, with an error" "$(fcgi_peer flood)" "1:1"
+check "so does a peer that never answers, at the time limit" "$(fcgi_peer silent)" "1:1"
+check "php_fpm_answers also puts a time limit on it" \
+  "$(grep -c 'timeout --kill-after=5 60 php /usr/local/bin/enginescript/scripts/functions/shared/php-fpm-check.php' "${REPO_ROOT}/scripts/functions/shared/enginescript-common.sh")" "1"
 
 echo ""
 echo "======================================================="

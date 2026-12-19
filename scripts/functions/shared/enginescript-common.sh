@@ -698,7 +698,8 @@ function php_fpm_answers() {
     chmod 755 "${check_dir}"
     printf '<?php echo "enginescript-php-ok ", PHP_VERSION;\n' > "${check_dir}/check.php"
     chmod 644 "${check_dir}/check.php"
-    output="$(php /usr/local/bin/enginescript/scripts/functions/shared/php-fpm-check.php "${socket}" "${check_dir}/check.php" 2> /dev/null)"
+    # The check script gives up after 25 seconds itself; timeout covers a PHP that stalls
+    output="$(timeout --kill-after=5 60 php /usr/local/bin/enginescript/scripts/functions/shared/php-fpm-check.php "${socket}" "${check_dir}/check.php" 2> /dev/null)"
     rm -rf "${check_dir}"
     [[ "${output}" == "enginescript-php-ok ${ver}."* ]]
 }
@@ -807,6 +808,10 @@ function acquire_lock() {
         return 1
     fi
     export "${held_var}=1"
+    # Child processes inherit the open lock file, and a process that keeps it open keeps the
+    # lock: run_as_www_data closes these before it starts a command as www-data, so a site's
+    # PHP cannot hold the lock. Exported, because scripts this one runs inherit the files too.
+    export ES_LOCK_FDS="${ES_LOCK_FDS:+${ES_LOCK_FDS} }${lock_fd}"
 }
 
 
@@ -1612,6 +1617,37 @@ function origin_checks() {
 
 
 # ----------------------------------------------------------------
+# Unpack a plugin zip in a site's plugins folder and swap the new copy in for the old one, as
+# www-data, which owns the folder: a link the site puts in the path then leads only where the
+# site could already write, where root would follow it anywhere. The copy is unpacked in a dot
+# folder, which WordPress loads no plugin from; a failed unpack or swap leaves the old copy.
+# Usage: install_plugin_as_www_data <zip> <plugins folder> <slug>
+function install_plugin_as_www_data() {
+    # shellcheck disable=SC2016  # the inner shell's variables
+    (cd / && run_as_www_data sh -c '
+        zip=$1 dir=$2 slug=$3
+        new=$(mktemp -d "$dir/.$slug-new.XXXXXX") || exit 1
+        if unzip -q "$zip" -d "$new" && [ -d "$new/$slug" ] && [ ! -L "$new/$slug" ] \
+            && find "$new/$slug" -type d -exec chmod 0755 {} + \
+            && find "$new/$slug" -type f -exec chmod 0644 {} +; then
+            if [ -e "$dir/$slug" ] || [ -L "$dir/$slug" ]; then
+                mv -T -- "$dir/$slug" "$new/.es-old" || { rm -rf -- "$new"; exit 1; }
+            fi
+            if mv -T -- "$new/$slug" "$dir/$slug"; then
+                rm -rf -- "$new"
+                exit 0
+            fi
+            if [ -e "$new/.es-old" ] || [ -L "$new/.es-old" ]; then
+                mv -T -- "$new/.es-old" "$dir/$slug"
+            fi
+        fi
+        rm -rf -- "$new"
+        exit 1
+    ' sh "$1" "$2" "$3")
+}
+
+
+# ----------------------------------------------------------------
 # Install or update EngineScript's own plugins (Site Exporter and Site Optimizer, at the versions
 # in enginescript-variables.txt) in one or more sites, when INSTALL_ENGINESCRIPT_PLUGINS=1. Each
 # zip is downloaded and checked once. It is extracted beside the plugin's folder, which is then
@@ -1619,7 +1655,7 @@ function origin_checks() {
 # 1 when a plugin failed for any site.
 # Usage: install_enginescript_plugins <domain> [domain...]
 function install_enginescript_plugins() {
-    local zip_dir domain plugins_dir entry slug version zip new_dir plugin_failed=0
+    local zip_dir domain plugins_dir entry slug version zip plugin_failed=0
     local plugins=("enginescript-site-exporter ${ES_SE_PLUGIN_VER}" "enginescript-site-optimizer ${ES_SO_PLUGIN_VER}")
 
     if [[ "${INSTALL_ENGINESCRIPT_PLUGINS:-0}" != "1" ]]; then
@@ -1627,6 +1663,8 @@ function install_enginescript_plugins() {
         return 0
     fi
     zip_dir="$(mktemp -d /tmp/enginescript-plugins.XXXXXX)" || return 1
+    # www-data unpacks the zips (below), so it may read them, but not change them
+    chmod 755 "${zip_dir}"
 
     for entry in "${plugins[@]}"; do
         slug="${entry% *}"
@@ -1640,6 +1678,7 @@ function install_enginescript_plugins() {
             plugin_failed=1
             continue
         fi
+        chmod 644 "${zip}"
 
         for domain in "$@"; do
             plugins_dir="/var/www/sites/${domain}/html/wp-content/plugins"
@@ -1647,17 +1686,11 @@ function install_enginescript_plugins() {
                 echo "Warning: ${plugins_dir} does not exist; skipping ${slug} for ${domain}." >&2
                 continue
             fi
-            # A dot folder: WordPress does not load plugins from it
-            new_dir="$(mktemp -d "${plugins_dir}/.${slug}-new.XXXXXX")" || { plugin_failed=1; continue; }
-            if ! unzip -q "${zip}" -d "${new_dir}" || [[ ! -d "${new_dir}/${slug}" ]] \
-                || ! replace_directory "${new_dir}/${slug}" "${plugins_dir}/${slug}"; then
+            if ! install_plugin_as_www_data "${zip}" "${plugins_dir}" "${slug}"; then
                 echo "Error: ${slug} ${version} could not be installed for ${domain}; it keeps its current copy." >&2
-                rm -rf "${new_dir}"
                 plugin_failed=1
                 continue
             fi
-            rm -rf "${new_dir}"
-            set_www_data_tree "${plugins_dir}/${slug}"
             echo "${slug} ${version} installed for ${domain}."
         done
     done

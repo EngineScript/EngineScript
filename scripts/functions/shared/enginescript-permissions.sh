@@ -21,16 +21,25 @@
 # The command gets a new environment: PATH, www-data's HOME, and the locale, terminal, time zone,
 # and proxy settings, nothing else. runuser alone passes root's whole environment, where a
 # plugin's getenv(), or any www-data process through /proc, would read whatever root exported.
+# Root's lock files (ES_LOCK_FDS, from acquire_lock) are closed for the command: a site's PHP
+# that kept one open, in a process it leaves running, would hold the lock for good.
 # Usage: run_as_www_data <command> [arguments]
 function run_as_www_data() {
-    local name home
+    local name home fd
     local -a keep=()
 
     for name in LANG LC_ALL TERM TZ http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
         [[ -n "${!name:-}" ]] && keep+=("${name}=${!name}")
     done
     home="$(getent passwd www-data | cut -d: -f6)"
-    runuser -u www-data -- env -i PATH="${PATH}" HOME="${home:-/var/www}" "${keep[@]}" "$@"
+    (
+        for fd in ${ES_LOCK_FDS:-}; do
+            if [[ "${fd}" =~ ^[0-9]+$ ]] && (( fd > 2 )); then
+                { exec {fd}>&-; } 2> /dev/null
+            fi
+        done
+        runuser -u www-data -- env -i PATH="${PATH}" HOME="${home:-/var/www}" "${keep[@]}" "$@"
+    )
 }
 
 
@@ -88,11 +97,30 @@ function sed_in_place() {
 # www-data can swap any file in the folder for a symlink while find runs, and chmod follows
 # symlinks. Run as root, chmod would then change a file outside the folder, such as a root-only
 # one, so it runs as www-data, after the chown: chown -R itself does not follow symlinks.
+#
+# chown -R does follow the links in the folder's own path, though, and www-data owns
+# /var/www/sites: a site folder swapped for a link would give chown -R any folder of the same
+# name, such as /etc/nginx/html. So chown runs on "." from inside the folder, once the folder it
+# entered is found to be at the path given. Under /var/www, that path starts from where /var/www
+# really is, which root decides (an owner may have linked it to another disk). Returns 1, with a
+# warning, and changes nothing when the folder is somewhere else.
 # Usage: set_www_data_tree <folder>
 function set_www_data_tree() {
-    local dir="$1"
+    local dir="$1" expected
 
-    chown -R www-data:www-data "${dir}"
+    if [[ "${dir}" == /var/www/* ]]; then
+        expected="$(realpath -e /var/www)${dir#/var/www}" || return 1
+    else
+        expected="${dir}"
+    fi
+    (
+        cd -P -- "${dir}" 2> /dev/null || exit 1
+        if [[ "$(pwd -P)" != "${expected}" ]]; then
+            echo "Warning: ${dir} leads to $(pwd -P) (through a link), so its owner and permissions were not changed." >&2
+            exit 1
+        fi
+        chown -R www-data:www-data .
+    ) || return 1
     # find stops on a working directory www-data cannot read, such as /root
     (
         cd / || exit 1
@@ -212,10 +240,15 @@ function set_nginx_permissions() {
     # symlink that the root master process would then open and chown (CVE-2016-1247). The
     # log files stay owned by www-data: the worker processes reopen them after rotation, and
     # PHP writes the WordPress debug log in each site's directory.
+    # www-data may still own some of the directories when this runs, and could swap an entry for
+    # a link while find runs, which chown and chmod would follow. So everything goes to root
+    # first with chown -R, which follows no link; once no directory is www-data's, nothing in
+    # them can be swapped, and the directories' modes and the files' owner are set after that.
     local log_dir
     for log_dir in /var/log/nginx /var/log/domains; do
         if [[ -d "${log_dir}" ]]; then
-            find "${log_dir}" -type d -exec chown root:root {} + -exec chmod 755 {} +
+            chown -R root:root "${log_dir}"
+            find "${log_dir}" -type d -exec chmod 755 {} +
             find "${log_dir}" -type f -exec chown www-data:adm {} + -exec chmod 640 {} +
         fi
     done
@@ -285,16 +318,19 @@ function set_redis_permissions() {
         find /etc/redis -mindepth 1 -type d -exec chmod 750 {} +
         find /etc/redis -type f -exec chmod 640 {} +
     fi
+    # redis owns its data and log folders, so it could swap a file for a link while find runs.
+    # chown -R changes a link itself, never what it points to; chmod follows links, so it runs
+    # as redis, which owns everything in the folders once the chown is done.
     if [[ -d /var/lib/redis ]]; then
-        chown redis:redis /var/lib/redis
+        chown -R redis:redis /var/lib/redis
         chmod 750 /var/lib/redis
-        find /var/lib/redis -mindepth 1 -type d -exec chmod 750 {} +
-        find /var/lib/redis -type f -exec chown redis:redis {} + -exec chmod 640 {} +
+        (cd / && runuser -u redis -- find /var/lib/redis -mindepth 1 -type d -exec chmod 750 {} +)
+        (cd / && runuser -u redis -- find /var/lib/redis -type f -exec chmod 640 {} +)
     fi
     if [[ -d /var/log/redis ]]; then
-        chown redis:adm /var/log/redis
+        chown -R redis:adm /var/log/redis
         chmod u=rwx,g=rxs,o= /var/log/redis
-        find /var/log/redis -type f -exec chown redis:adm {} + -exec chmod 640 {} +
+        (cd / && runuser -u redis -- find /var/log/redis -type f -exec chmod 640 {} +)
     fi
 }
 

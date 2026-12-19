@@ -144,10 +144,14 @@ backup_databases() {
     fi
 
     if [[ "${kind}" == "daily" ]]; then
-      if es_compress < "${site_root}/wp-config.php" > "${dir}/${site}-wp-config.php.zst"; then
+      # Read as www-data, which owns the site: a link the site puts at wp-config.php then reaches
+      # only what the site could already read, not a file only root can read. The time limit
+      # covers a FIFO put there, which would hold the backup.
+      if (set -o pipefail; cd / && run_as_www_data timeout 60 cat -- "${site_root}/wp-config.php" | es_compress > "${dir}/${site}-wp-config.php.zst"); then
         rm -f "${dir}/${site}-wp-config.php.gz"
         s3_upload "${dir}/${site}-wp-config.php.zst" "${site}/backups/database/daily/${stamp}/${site}-wp-config.php.zst"
       else
+        rm -f "${dir}/${site}-wp-config.php.zst"
         record_failure "wp-config.php backup failed: ${site}"
       fi
       prune_folders_older_than "${SITE_BACKUPS}/${site}/database/daily" "$((BACKUP_DATABASE_KEEP_DAYS * 1440))"

@@ -98,7 +98,7 @@ jobs:
           persist-credentials: false
 
       - name: Install zip and zstd
-        if: matrix.test == 'site-archive'
+        if: matrix.test == 'site-archive' || matrix.test == 'root-file-safety'
         run: |
           { command -v zip && command -v unzip && command -v zstd; } > /dev/null \
             || { sudo apt-get update && sudo apt-get install -y zip unzip zstd; }
