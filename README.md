@@ -236,11 +236,11 @@ EngineScript includes a web-based admin control panel at `https://admin.yourdoma
 |ACME.sh|3.1.8|<https://github.com/acmesh-official/acme.sh>|
 |**Web Server**|||
 |NGINX MAINLINE|1.31.11|<https://nginx.org/en/download.html>|
-|NGINX CACHE PURGE|4.0.2|<https://github.com/nginx-modules/ngx_cache_purge>|
+|NGINX CACHE PURGE|4.0.4|<https://github.com/nginx-modules/ngx_cache_purge>|
 |NGINX HEADERS MORE|0.42|<https://github.com/openresty/headers-more-nginx-module>|
 |NGINX BROTLI|Latest|<https://github.com/google/ngx_brotli>|
 |OPENSSL|4.1.1|<https://www.openssl.org/source/>|
-|PCRE2|10.49|<https://github.com/PCRE2Project/pcre2/releases>|
+|PCRE2|10.50|<https://github.com/PCRE2Project/pcre2/releases>|
 |ZLIB|1.4|<https://github.com/madler/zlib>|
 |**Application Server**|||
 |PHP|8.5|<https://packages.sury.org/php/>|
