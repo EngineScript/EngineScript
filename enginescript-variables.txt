@@ -13,10 +13,10 @@ MARIADB_VER="12.3.4"
 # updates, and Update MariaDB when the admin keeps it). Empty: no previous series is updated.
 MARIADB_PREV_VER="11.8.10"
 NGINX_HEADER_VER="0.42"
-NGINX_PURGE_VER="4.0.2"
+NGINX_PURGE_VER="4.0.4"
 NGINX_VER="1.31.11"
 OPENSSL_VER="4.1.1"
-PCRE2_VER="10.49"
+PCRE2_VER="10.50"
 PHP_VER="8.5"
 SUPPORTED_PHP_VERSIONS=(
   "8.3"
@@ -29,7 +29,7 @@ PNGOUT_VER="20200115"
 WP_CLI_VER="3.0.1"
 ZLIB_VER="1.4"
 ZLIB_NG_VER="2.3.3"
-ZLIB_RS_VER="v0.6.9"
+ZLIB_RS_VER="v0.6.10"
 
 # Automatic Software Updates (servers with the AUTO_UPDATE_* install options on)
 # Parts no server updates automatically for now: nginx, or all (space-separated)
