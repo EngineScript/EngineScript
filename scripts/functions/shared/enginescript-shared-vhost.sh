@@ -677,6 +677,49 @@ configure_wpconfig_settings() {
 
 
 #----------------------------------------------------------------------------------
+# Whether text is WordPress's eight salt lines, as api.wordpress.org writes them: each line a
+# define() of one of the eight names with a 64-character value that has no quote or backslash,
+# and each name once. The text is downloaded and goes into wp-config.php, PHP that every page
+# runs, so nothing else may pass.
+# Usage: valid_wp_salts <text>
+valid_wp_salts() {
+  local salt="$1" line count=0 seen=" "
+  local q="'"
+  local re="^define\\(${q}((AUTH|SECURE_AUTH|LOGGED_IN|NONCE)_(KEY|SALT))${q}, +${q}[^${q}\\\\]{64}${q}\\);$"
+
+  while IFS= read -r line; do
+    [[ "${line}" =~ ${re} ]] || return 1
+    [[ "${seen}" != *" ${BASH_REMATCH[1]} "* ]] || return 1
+    seen+="${BASH_REMATCH[1]} "
+    count=$((count + 1))
+  done <<< "${salt}"
+  (( count == 8 ))
+}
+
+
+#----------------------------------------------------------------------------------
+# Put the salts in place of wp-config.php's placeholder lines (those holding "put your unique
+# phrase here"), where the first one was. The salts reach awk through the environment, which
+# it takes as they are. Returns 1, leaving the file as it was, when it has no placeholder line.
+# Usage: apply_wp_salts <wp-config.php> <salts>
+apply_wp_salts() {
+  local file="$1" tmp
+
+  tmp="$(mktemp "${file}.XXXXXX")" || return 1
+  # shellcheck disable=SC2016  # awk's own variables
+  if ES_WP_SALTS="$2" awk -v placeholder='put your unique phrase here' '
+      index($0, placeholder) { if (!done) { print ENVIRON["ES_WP_SALTS"]; done = 1 }; next }
+      { print }
+      END { if (!done) exit 1 }
+    ' "${file}" > "${tmp}" && mv -f "${tmp}" "${file}"; then
+    return 0
+  fi
+  rm -f "${tmp}"
+  return 1
+}
+
+
+#----------------------------------------------------------------------------------
 # Fetch WordPress salts from api.wordpress.org and apply them to wp-config.php.
 # Retries up to 5 times with a 15-second delay between attempts so that a
 # transient WordPress.org API outage does not permanently break the install.
@@ -691,9 +734,11 @@ fetch_wp_salts() {
   for (( attempt=1; attempt<=max_attempts; attempt++ )); do
     salt=$(curl --fail --silent --show-error --location --proto '=https' --connect-timeout 10 --max-time 30 \
       "https://api.wordpress.org/secret-key/1.1/salt/" 2>/dev/null)
-    if [[ -n "${salt}" ]] && printf '%s' "${salt}" | grep -q "define("; then
-      local string='put your unique phrase here'
-      printf '%s\n' "g/${string}/d" a "${salt}" . w | ed -s "${wp_config_path}"
+    if valid_wp_salts "${salt}"; then
+      if ! apply_wp_salts "${wp_config_path}" "${salt}"; then
+        echo "Error: The WordPress salts could not be written to ${wp_config_path} (no placeholder salt lines in it)." >&2
+        exit 1
+      fi
       echo "WordPress salts applied successfully."
       return 0
     fi

@@ -28,6 +28,11 @@ const FCGI_STDIN = 5;
 const FCGI_STDOUT = 6;
 const FCGI_RESPONDER = 1;
 
+// Whatever answers on the socket, the check ends: within this many seconds in all, and once the
+// reply passes this many bytes (the check script prints one short line)
+const DEADLINE_SECONDS = 20;
+const MAX_REPLY_BYTES = 1048576;
+
 /**
  * Build one FastCGI record (request ID 1)
  */
@@ -55,15 +60,20 @@ function fcgiPair(string $name, string $value): string
 }
 
 /**
- * Read exactly $size bytes, or fewer if the connection closes
+ * Read exactly $size bytes, or fewer if the connection closes or the deadline passes
  *
  * @param resource $stream
  */
-function readBytes($stream, int $size): string
+function readBytes($stream, int $size, float $deadline): string
 {
     $data = '';
     $remaining = $size;
     while ($remaining > 0 && !feof($stream)) {
+        $left = $deadline - microtime(true);
+        if ($left <= 0) {
+            break;
+        }
+        stream_set_timeout($stream, (int) $left, (int) (($left - floor($left)) * 1000000));
         $chunk = fread($stream, $remaining);
         if ($chunk === false || $chunk === '') {
             break;
@@ -90,7 +100,9 @@ if ($stream === false) {
     fwrite(STDERR, "Could not connect to {$socketPath}: {$errorMessage}\n");
     exit(2);
 }
-stream_set_timeout($stream, 10);
+// ES_PHP_CHECK_DEADLINE shortens the time limit (for tests)
+$deadlineSeconds = (int) getenv('ES_PHP_CHECK_DEADLINE');
+$deadline = microtime(true) + ($deadlineSeconds > 0 ? min($deadlineSeconds, DEADLINE_SECONDS) : DEADLINE_SECONDS);
 
 $params = [
     'GATEWAY_INTERFACE' => 'FastCGI/1.0',
@@ -120,16 +132,22 @@ fwrite(
 
 $output = '';
 $appStatus = null;
+$replyBytes = 0;
 while (!feof($stream)) {
-    $header = readBytes($stream, 8);
+    $header = readBytes($stream, 8, $deadline);
     if (strlen($header) < 8) {
         break;
     }
     /** @var array{type: int, length: int, padding: int} $record */
     $record = unpack('Cversion/Ctype/nid/nlength/Cpadding/Creserved', $header);
-    $content = $record['length'] > 0 ? readBytes($stream, $record['length']) : '';
+    $replyBytes += 8 + $record['length'] + $record['padding'];
+    if ($replyBytes > MAX_REPLY_BYTES) {
+        fwrite(STDERR, "The reply from {$socketPath} is larger than " . MAX_REPLY_BYTES . " bytes\n");
+        exit(1);
+    }
+    $content = $record['length'] > 0 ? readBytes($stream, $record['length'], $deadline) : '';
     if ($record['padding'] > 0) {
-        readBytes($stream, $record['padding']);
+        readBytes($stream, $record['padding'], $deadline);
     }
     if ($record['type'] === FCGI_STDOUT) {
         $output .= $content;
