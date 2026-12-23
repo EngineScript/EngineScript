@@ -201,6 +201,7 @@ With EngineScript's repositories, apt never moves a server to another PHP versio
 |-|-|
 |**`es.backup`**|Backs up every site's database and files and the EngineScript configuration now, locally and *optionally* to Amazon S3|
 |**`es.cache`**|Clears FastCGI cache, OPcache, and Redis *(server-wide)*|
+|**`es.cloudflare-cache`**|Clears Cloudflare's cache for one site or all sites|
 |**`es.config`**|Opens the configuration file in Nano|
 |**`es.debug`**|Displays debug information for EngineScript|
 |**`es.help`**|Displays EngineScript commands and locations|

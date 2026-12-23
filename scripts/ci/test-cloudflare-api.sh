@@ -7,6 +7,8 @@
 #     (compact or pretty-printed), and otherwise a cross with Cloudflare's error message,
 #     counting the failure in CF_FAILED. No settings call may bypass it.
 #   - cf_find_dns_record and cf_upsert_dns_record find, add, and update records.
+#   - clear_cloudflare_cache clears only the site's own hostnames, waits when Cloudflare's limit is
+#     reached, and reports what went wrong.
 #   - cf_ip_ranges accepts only address ranges, so nothing else reaches Nginx or the firewall.
 #   - The email and key reach curl on stdin only.
 
@@ -179,6 +181,111 @@ if [[ "${OUTPUT}" == "  ✓ CNAME admin, updated" ]] && grep -qx 'PUT' "${WORK}/
 else
   fail "cf_upsert_dns_record update: '${OUTPUT}'"
 fi
+
+# Clearing the cache: the answers end with curl's -w line (HTTP status, seconds to wait)
+PURGE="https://api.cloudflare.com/client/v4/zones/abc123/purge_cache"
+WAITED=""
+# Cloudflare has room again after the first wait, unless STILL_LIMITED is set
+# shellcheck disable=SC2329  # called by clear_cloudflare_cache
+sleep() {
+  WAITED+="$1 "
+  [[ -n "${STILL_LIMITED:-}" ]] || respond "${PURGE}" $'{"success":true,"errors":[],"result":{"id":"abc123"}}\n200 '
+}
+# Sets OUTPUT and STATUS. No subshell, so WAITED stays.
+purge() {
+  WAITED=""
+  STATUS=0
+  "$@" > "${WORK}/purge-output" 2>&1 || STATUS=$?
+  OUTPUT="$(cat "${WORK}/purge-output")"
+}
+
+respond "${PURGE}" $'{"success":true,"errors":[],"result":{"id":"abc123"}}\n200 '
+purge clear_cloudflare_cache example.com
+if [[ "${STATUS}:${OUTPUT}" == "0:  ✓ example.com: cleared" ]] && grep -qx "${PURGE}" "${WORK}/curl-args" && grep -qx 'POST' "${WORK}/curl-args"; then
+  pass "clear_cloudflare_cache clears the site's zone"
+else
+  fail "clear_cloudflare_cache: ${STATUS}, '${OUTPUT}'"
+fi
+if grep -qxF '{"hosts":["example.com","www.example.com"]}' "${WORK}/curl-args"; then
+  pass "only for the domain and its www address"
+else
+  fail "the purge was sent with: $(tr '\n' ' ' < "${WORK}/curl-args")"
+fi
+if ! grep -q 'user@example.com\|X-Auth' "${WORK}/curl-args"; then
+  pass "without the email or key on curl's command line"
+else
+  fail "the credentials are on the purge's command line"
+fi
+
+respond "${PURGE}" $'{"success":false,"errors":[{"code":971,"message":"limit"}]}\n429 12'
+purge clear_cloudflare_cache example.com
+if [[ "${STATUS}:${WAITED}" == "0:12 " && "${OUTPUT}" == *"trying again in 12 seconds"*"✓ example.com: cleared" ]]; then
+  pass "at Cloudflare's limit it waits as long as the answer says, and goes on"
+else
+  fail "limit: ${STATUS}, waited '${WAITED}', '${OUTPUT}'"
+fi
+for seconds in "" 0 9999 "1;id"; do
+  respond "${PURGE}" $'{"success":false}\n429 '"${seconds}"
+  purge clear_cloudflare_cache example.com
+  if [[ "${STATUS}:${WAITED}" == "0:15 " ]]; then
+    pass "it waits 15 seconds when the answer says '${seconds}'"
+  else
+    fail "wait '${seconds}': ${STATUS}, waited '${WAITED}'"
+  fi
+done
+respond "${PURGE}" $'{"success":false}\n429 2'
+STILL_LIMITED=1 purge clear_cloudflare_cache example.com
+if [[ "${STATUS}:${WAITED}" == "1:2 2 2 2 2 " && "${OUTPUT}" == *"limit is still reached"* ]]; then
+  pass "it gives up after five waits"
+else
+  fail "limit that stays: ${STATUS}, waited '${WAITED}', '${OUTPUT}'"
+fi
+
+respond "${PURGE}" $'{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}\n403 '
+purge clear_cloudflare_cache example.com
+if [[ "${STATUS}:${OUTPUT}" == "1:  ✗ example.com: Authentication error" ]]; then
+  pass "a refused purge prints Cloudflare's reason"
+else
+  fail "refused purge: ${STATUS}, '${OUTPUT}'"
+fi
+respond "${PURGE}" $'\n000 '
+purge clear_cloudflare_cache example.com
+if [[ "${STATUS}:${OUTPUT}" == "1:  ✗ example.com: no answer from Cloudflare" ]]; then
+  pass "a purge without an answer says so"
+else
+  fail "purge without an answer: ${STATUS}, '${OUTPUT}'"
+fi
+CF_CURL_FAIL=1 purge clear_cloudflare_cache example.com
+if [[ "${STATUS}:${OUTPUT}" == "1:  ✗ example.com: no answer from Cloudflare" ]]; then
+  pass "so does a zone lookup without an answer"
+else
+  fail "lookup without an answer: ${STATUS}, '${OUTPUT}'"
+fi
+
+respond "https://api.cloudflare.com/client/v4/zones?name=nozone.com&status=active" '{"result":[],"success":true}'
+respond "${PURGE}" $'{"success":true}\n200 '
+: > "${WORK}/curl-log"
+purge clear_cloudflare_caches nozone.com example.com
+if [[ "${STATUS}" == "1" && "${OUTPUT}" == *"✗ nozone.com: not an active domain"*"✓ example.com: cleared"*"Not cleared: nozone.com" ]] \
+  && [[ "$(grep -c '/purge_cache$' "${WORK}/curl-log")" == "1" ]]; then
+  pass "clear_cloudflare_caches goes on after a site that fails, and names it"
+else
+  fail "clear_cloudflare_caches: ${STATUS}, '${OUTPUT}'"
+fi
+purge clear_cloudflare_caches example.com
+if [[ "${STATUS}" == "0" && "${OUTPUT}" == *"Done."* ]]; then
+  pass "and succeeds when every site was cleared"
+else
+  fail "clear_cloudflare_caches with one site: ${STATUS}, '${OUTPUT}'"
+fi
+: > "${WORK}/curl-log"
+CF_GLOBAL_API_KEY="PLACEHOLDER" purge clear_cloudflare_caches example.com
+if [[ "${STATUS}" == "1" && "${OUTPUT}" == *"es.config"* && ! -s "${WORK}/curl-log" ]]; then
+  pass "without an API key it says where to add one, and calls nothing"
+else
+  fail "no API key: ${STATUS}, '${OUTPUT}'"
+fi
+unset -f sleep purge
 
 # IP ranges: only address ranges pass
 respond "https://www.cloudflare.com/ips-v4" $'173.245.48.0/20\n103.21.244.0/22\r\n104.16.0.0/13'

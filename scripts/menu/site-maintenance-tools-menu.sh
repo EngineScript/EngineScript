@@ -56,6 +56,8 @@ while true
     secoptions=(
       "Clean Up Databases (All Domains)"
       "Clear Caches (All Domains)"
+      "Clear Cloudflare Cache (One Domain)"
+      "Clear Cloudflare Cache (All Domains)"
       "Fix Permissions (All Domains)"
       "Optimize Images (All Domains)"
       "Run WP-Cron Now (All Domains)"
@@ -80,6 +82,18 @@ while true
           /usr/local/bin/enginescript/scripts/functions/alias/alias-cache.sh
           echo ""
           echo "Done!"
+          pause
+          break
+          ;;
+        "Clear Cloudflare Cache (One Domain)")
+          if select_site; then
+            /usr/local/bin/enginescript/scripts/functions/alias/alias-cloudflare-cache.sh "${SELECTED_SITE}"
+            pause
+          fi
+          break
+          ;;
+        "Clear Cloudflare Cache (All Domains)")
+          /usr/local/bin/enginescript/scripts/functions/alias/alias-cloudflare-cache.sh all
           pause
           break
           ;;

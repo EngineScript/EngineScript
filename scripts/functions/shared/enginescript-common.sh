@@ -889,8 +889,10 @@ function es_site_remove() {
 
 
 # ----------------------------------------------------------------
-# Ask which of the server's sites to use, from the site list (es_sites)
+# Ask which of the server's sites to use, from the site list (es_sites). Choices given as
+# arguments, such as "All sites", come after the sites.
 # Sets SELECTED_SITE. Returns 1 when there are no sites, on Cancel, or at the end of input.
+# Usage: select_site [other choice]...
 function select_site() {
     local SITES=() site
     SELECTED_SITE=""
@@ -900,7 +902,7 @@ function select_site() {
         return 1
     fi
     local PS3="Choose a site: "
-    select site in "${SITES[@]}" "Cancel"; do
+    select site in "${SITES[@]}" "$@" "Cancel"; do
         if [[ "${site}" == "Cancel" ]]; then
             return 1
         fi
