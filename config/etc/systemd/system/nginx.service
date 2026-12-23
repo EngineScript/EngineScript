@@ -16,6 +16,9 @@ ExecStop=/bin/kill -s QUIT $MAINPID
 TimeoutStopSec=30s
 Restart=on-failure
 RestartSec=5s
+# When the kernel stops one worker for lack of memory, the master starts another; systemd's
+# default (stop) would stop all of Nginx
+OOMPolicy=continue
 
 # Hardening: Nginx never writes to /usr or /etc, needs no home directories or devices, and
 # drops privileges itself. Capabilities are not restricted, because the master process needs

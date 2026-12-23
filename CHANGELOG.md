@@ -4,6 +4,23 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-22
+
+### 🔒 SECURITY
+
+- **An `index.php` in the uploads folder no longer runs:** Nginx refused PHP files in `wp-content/uploads` by their own address, but opening the folder that held an `index.php` (`/wp-content/uploads/<folder>/`) still ran it. An attacker needed a plugin flaw that let them store a file with that name there. The folder's address now gets a 403 too. The EngineScript update adds one line to `/etc/nginx/globals/map-cache.conf` once.
+
+### 🐛 FIXES
+
+- **The admin subdomains see your visitors' addresses instead of Cloudflare's:** their access logs and the control panel's log held Cloudflare's address, and the optional IP rules in the admin vhost (`satisfy`, `allow`, `deny`) refused the owner's own address. The EngineScript update adds the two missing includes to each admin vhost once.
+- **`dev-restrictions.conf` can be switched on:** Nginx refused to start with it (`duplicate location "/robots.txt"`). It now refuses `robots.txt`, sitemaps, and other XML files as it was meant to. Existing servers get the new file with the next Nginx update.
+- **A lack of memory no longer stops Nginx:** when the kernel killed one Nginx process to free memory, systemd stopped all of Nginx for about 5 seconds. It now keeps running and replaces that process (`OOMPolicy=continue`).
+- **Packets with impossible source addresses are logged again:** UFW turned EngineScript's `log_martians` kernel setting off each time it started.
+
+### ⚡ PERFORMANCE
+
+- **Cached pages nobody asks for are kept 9 hours instead of a day:** an expired page is still shown at once while PHP refreshes it, but it is now never more than 12 hours old. A page could be 27 hours old before, longer than WordPress's form tokens last (12 to 24 hours), so a form on it could fail once. The EngineScript update changes `inactive=1d` in `/etc/nginx/nginx.conf` once; another value of your own stays.
+
 ## 2026-12-19
 
 ### 🔒 SECURITY

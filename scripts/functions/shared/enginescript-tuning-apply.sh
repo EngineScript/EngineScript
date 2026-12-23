@@ -234,7 +234,7 @@ function apply_mariadb_tuning() {
 # Apply the shared tuning plan's Nginx values to the running nginx.conf
 #
 # Patches the FastCGI cache index and disk limit, and the October 2026 tuning (cache inactive
-# 1d with min_free, keepalive_timeout 900s, open_file_cache_errors off, worker_connections 4096,
+# 9h with min_free, keepalive_timeout 900s, open_file_cache_errors off, worker_connections 4096,
 # worker_rlimit_nofile 32768), tests with nginx -t, and reloads; the previous file is restored if
 # the test or the reload fails. Other template changes arrive with the next Nginx update.
 function apply_nginx_tuning() {
@@ -246,7 +246,7 @@ function apply_nginx_tuning() {
     cp -p "${conf}" "${backup}"
     sed -i -E \
         -e "s|keys_zone=EngineScriptWP:[0-9]+m|keys_zone=EngineScriptWP:$(tuning_get NGINX_CACHE_ZONE_MB)m|" \
-        -e "s|(fastcgi_cache_path [^;]*) inactive=[0-9]+[a-z]|\1 inactive=1d|" \
+        -e "s|(fastcgi_cache_path [^;]*) inactive=[0-9]+[a-z]|\1 inactive=9h|" \
         -e "s|(fastcgi_cache_path [^;]*) max_size=[0-9]+m|\1 max_size=$(tuning_get NGINX_CACHE_MAX_MB)m|" \
         -e "/fastcgi_cache_path/{/min_free=/!s| use_temp_path=| min_free=1g use_temp_path=|}" \
         -e "s|^([[:space:]]*)keepalive_timeout [0-9]+s?;|\1keepalive_timeout 900s;|" \

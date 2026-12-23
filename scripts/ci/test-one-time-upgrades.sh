@@ -542,7 +542,7 @@ run_hidden_upgrade
 check "it adds the rule, and Nginx reloads once" "${RUN}:${RELOADS}" "0:1"
 check "the file is then the same as the template" "$(cmp -s "${HIDDEN_MAPS}" "${MAPS_TEMPLATE}" && echo same)" "same"
 check "the rule is in the \$es_uploads_php map, below the uploads rule" \
-  "$(sed -n '/^map \$uri \$es_uploads_php {/,/^}/p' "${HIDDEN_MAPS}" | grep -nxF -e "${HIDDEN_LINE}" | cut -d: -f1)" "7"
+  "$(sed -n '/^map \$uri \$es_uploads_php {/,/^}/p' "${HIDDEN_MAPS}" | grep -nxF -e "${HIDDEN_LINE}" | cut -d: -f1)" "10"
 check "no backup file is left" "$(find "${HIDDEN_DIR}" -type f | wc -l | tr -d ' ')" "1"
 run_hidden_upgrade
 check "running it again changes nothing" "${RUN}:${RELOADS}:$(cmp -s "${HIDDEN_MAPS}" "${MAPS_TEMPLATE}" && echo same)" "0:1:same"
@@ -622,7 +622,7 @@ systemctl() {
   return 0
 }
 check "the template has the always-on rules once, in the map on \$uri, right below the hidden-file rule" \
-  "$(uri_map "${MAPS_TEMPLATE}" | grep -nxF -e "${HIDDEN_LINE}" -e "${SENS_WP_CONFIG}" | cut -d: -f1 | paste -sd' ' -):$(grep -cxF -e "${SENS_WP_CONFIG}" "${MAPS_TEMPLATE}")" "7 13:1"
+  "$(uri_map "${MAPS_TEMPLATE}" | grep -nxF -e "${HIDDEN_LINE}" -e "${SENS_WP_CONFIG}" | cut -d: -f1 | paste -sd' ' -):$(grep -cxF -e "${SENS_WP_CONFIG}" "${MAPS_TEMPLATE}")" "10 16:1"
 check "the \$request_uri map refuses nothing now (the option's rules moved to the map on \$uri)" \
   "$(sed -n '/^map \$request_uri \$es_request_uri {$/,/^}$/p' "${MAPS_TEMPLATE}" | grep -cE '^ *#?"[^"]*" +2;' || true)" "0"
 check "nginx-block.conf no longer reads the \$request_uri map" \
@@ -666,7 +666,7 @@ run_sensitive_upgrade
 check "it adds the always-on rules and the option's six, and Nginx reloads once" \
   "${RUN}:${RELOADS}:$(uri_map "${SENS_MAPS}" | grep -cE '^  "[^"]*" +2;')" "0:3:12"
 check "the option's rules follow the last always-on rule, switched on" \
-  "$(uri_map "${SENS_MAPS}" | grep -nxF -e "${SENS_WP_CONFIG}" -e "${SENS_UNSAFE_FIRST}" | cut -d: -f1 | paste -sd' ' -)" "13 15"
+  "$(uri_map "${SENS_MAPS}" | grep -nxF -e "${SENS_WP_CONFIG}" -e "${SENS_UNSAFE_FIRST}" | cut -d: -f1 | paste -sd' ' -)" "16 18"
 # The six rules as nginx-misc.sh switches them on in the template
 sed -n '/^if \[\[ "${NGINX_BLOCK_UNSAFE_FILES}" == "1" \]\]; then$/,/^fi$/p' "${REPO_ROOT}/scripts/install/nginx/nginx-misc.sh" \
   | sed "s|/etc/nginx/globals/map-cache.conf|${WORK}/sensitive.misc|" > "${WORK}/sensitive-misc.sh"
@@ -690,7 +690,7 @@ UNSAFE=1
 cp "${MAPS_TEMPLATE}" "${SENS_MAPS}"
 run_sensitive_upgrade
 check "the option turned on later adds its rules once, below the always-on ones" \
-  "${RUN}:$(uri_map "${SENS_MAPS}" | grep -cxF -e "${SENS_UNSAFE_FIRST}"):$(uri_map "${SENS_MAPS}" | grep -nxF -e "${SENS_UNSAFE_FIRST}" | cut -d: -f1)" "0:1:15"
+  "${RUN}:$(uri_map "${SENS_MAPS}" | grep -cxF -e "${SENS_UNSAFE_FIRST}"):$(uri_map "${SENS_MAPS}" | grep -nxF -e "${SENS_UNSAFE_FIRST}" | cut -d: -f1)" "0:1:18"
 UNSAFE=0
 # nginx and systemctl stay defined: the tests below use them as they are
 rm -f "${SENS_MAPS}"
@@ -1658,6 +1658,90 @@ run_purge_upgrade
 check "a server without the file is fine" "${RUN}:${RELOADS}" "0:1"
 unset -f nginx systemctl old_purge_conf run_purge_upgrade
 unset ES_NGINX_GLOBALS
+
+echo "migrate_nginx_uploads_folder_index, migrate_nginx_cache_inactive, migrate_nginx_admin_real_ip, and migrate_nginx_oom_policy"
+export ES_NGINX_GLOBALS="${WORK}/audit/globals" ES_NGINX_CONF="${WORK}/audit/nginx.conf" ES_NGINX_ADMIN="${WORK}/audit/admin" ES_SYSTEMD_DIR="${WORK}/audit/systemd"
+AUDIT_NGINX="${REPO_ROOT}/config/etc/nginx"
+AUDIT_UNIT="${REPO_ROOT}/config/etc/systemd/system/nginx.service"
+AUDIT_MAPS="${ES_NGINX_GLOBALS}/map-cache.conf"
+AUDIT_VHOST="${ES_NGINX_ADMIN}/admin.example.com.conf"
+mkdir -p "${ES_NGINX_GLOBALS}" "${ES_NGINX_ADMIN}" "${ES_SYSTEMD_DIR}"
+nginx() { return "${NGINX_T}"; }
+systemctl() {
+  case "$1" in
+    is-active) return 0 ;;
+    reload) RELOADS=$((RELOADS + 1)) ;;
+    daemon-reload) DAEMON_RELOADS=$((DAEMON_RELOADS + 1)) ;;
+  esac
+}
+# The four files as they were before 2026-12-22
+old_audit_files() {
+  RELOADS=0 DAEMON_RELOADS=0 NGINX_T=0
+  sed -e '/^  # Look the path up again after an internal redirect/,/^  volatile;$/d' "${AUDIT_NGINX}/globals/map-cache.conf" > "${AUDIT_MAPS}"
+  sed 's/ inactive=9h / inactive=1d /' "${AUDIT_NGINX}/nginx.conf" > "${ES_NGINX_CONF}"
+  sed '/^RestartSec=5s$/,/^OOMPolicy=continue$/{/^RestartSec=5s$/!d}' "${AUDIT_UNIT}" > "${ES_SYSTEMD_DIR}/nginx.service"
+  sed -e 's/YOURDOMAIN/example.com/g' -e "/^  # The visitor's address instead of Cloudflare's/,/real-ip\.conf;\$/d" "${AUDIT_NGINX}/admin/admin.your-domain.conf" \
+    | awk '/^  server_name admin\./ { print; getline; next } { print }' > "${AUDIT_VHOST}"
+  cp "${AUDIT_NGINX}/admin/admin.localhost.conf" "${ES_NGINX_ADMIN}/"
+  cp "${AUDIT_NGINX}/globals/real-ip.conf" "${ES_NGINX_GLOBALS}/"
+  echo 'real_ip_header CF-Connecting-IP;' > "${ES_NGINX_GLOBALS}/cloudflare.conf"
+}
+run_audit_upgrades() {
+  local upgrade
+  RUN=""
+  for upgrade in migrate_nginx_uploads_folder_index migrate_nginx_cache_inactive migrate_nginx_admin_real_ip migrate_nginx_oom_policy; do
+    if "${upgrade}" > /dev/null 2>&1; then RUN+="0"; else RUN+="1"; fi
+  done
+}
+# Which of the four files are the same as the templates
+audit_same() {
+  cmp -s "${AUDIT_MAPS}" "${AUDIT_NGINX}/globals/map-cache.conf" && printf 'maps '
+  cmp -s "${ES_NGINX_CONF}" "${AUDIT_NGINX}/nginx.conf" && printf 'nginx '
+  cmp -s "${AUDIT_VHOST}" <(sed 's/YOURDOMAIN/example.com/g' "${AUDIT_NGINX}/admin/admin.your-domain.conf") && printf 'admin '
+  cmp -s "${ES_SYSTEMD_DIR}/nginx.service" "${AUDIT_UNIT}" && printf 'unit'
+}
+old_audit_files
+check "the old files differ from the templates" "$(audit_same)" ""
+run_audit_upgrades
+check "they run, Nginx reloads for its three files, and systemd reads the unit" "${RUN}:${RELOADS}:${DAEMON_RELOADS}" "0000:3:1"
+check "every file is then the same as its template" "$(audit_same)" "maps nginx admin unit"
+check "the default server's file is left alone" \
+  "$(cmp -s "${ES_NGINX_ADMIN}/admin.localhost.conf" "${AUDIT_NGINX}/admin/admin.localhost.conf" && echo same)" "same"
+check "no backup files are left" "$(find "${WORK}/audit" -type f | wc -l | tr -d ' ')" "7"
+run_audit_upgrades
+check "running them again changes nothing" "${RUN}:${RELOADS}:${DAEMON_RELOADS}:$(audit_same)" "0000:3:1:maps nginx admin unit"
+old_audit_files
+cp -R "${WORK}/audit" "${WORK}/audit.before"
+NGINX_T=1
+run_audit_upgrades
+check "a failed nginx -t is reported for each Nginx file, without a reload" "${RUN}:${RELOADS}" "1110:0"
+check "and puts all three back" "$(diff -rq -x systemd "${WORK}/audit" "${WORK}/audit.before" && echo same)" "same"
+old_audit_files
+sed -i 's/ inactive=1d / inactive=2d /' "${ES_NGINX_CONF}"
+sed -i 's/^map \$uri \$es_uploads_php {$/map $uri $my_uploads {/' "${AUDIT_MAPS}"
+sed -i 's/^RestartSec=5s$/RestartSec=9s/' "${ES_SYSTEMD_DIR}/nginx.service"
+sed -i 's|^  server_name admin\..*|&\n  include /etc/nginx/globals/cloudflare.conf;|' "${AUDIT_VHOST}"
+rm -rf "${WORK}/audit.before"
+cp -R "${WORK}/audit" "${WORK}/audit.before"
+run_audit_upgrades
+check "an owner's own values are left alone, with an error where the protection is missing" \
+  "${RUN}:${RELOADS}:${DAEMON_RELOADS}:$(diff -rq "${WORK}/audit" "${WORK}/audit.before" && echo same)" "1001:0:0:same"
+rm -rf "${WORK}/audit" "${WORK}/audit.before"
+run_audit_upgrades
+check "a server without the files is fine" "${RUN}" "0000"
+unset -f nginx systemctl old_audit_files run_audit_upgrades audit_same
+unset ES_NGINX_GLOBALS ES_NGINX_CONF ES_NGINX_ADMIN ES_SYSTEMD_DIR
+
+echo "keep_ufw_log_martians"
+export ES_UFW_SYSCTL="${WORK}/ufw-sysctl.conf"
+printf '%s\n' '# Martians' 'net/ipv4/icmp_echo_ignore_all=0' 'net/ipv4/conf/all/log_martians=0' 'net/ipv4/conf/default/log_martians=0' > "${ES_UFW_SYSCTL}"
+keep_ufw_log_martians
+check "UFW's own file no longer turns log_martians off, and keeps its other lines" "$(paste -sd';' "${ES_UFW_SYSCTL}")" \
+  "# Martians;net/ipv4/icmp_echo_ignore_all=0;net/ipv4/conf/all/log_martians=1;net/ipv4/conf/default/log_martians=1"
+rm -f "${ES_UFW_SYSCTL}"
+keep_ufw_log_martians
+check "a server without UFW's file is fine" "$?:$(test -e "${ES_UFW_SYSCTL}" && echo created)" "0:"
+unset ES_UFW_SYSCTL
 
 echo "forget_upgrade_done"
 record_upgrade_done es_test_forget

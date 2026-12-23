@@ -1668,3 +1668,137 @@ function migrate_nginx_purge_anchor() {
         systemctl reload nginx
     fi
 }
+
+
+# ----------------------------------------------------------------
+# Nginx: PHP in the uploads folder no longer runs through its folder's address
+#
+# Nginx looks a map's value up once per request and keeps it. For a folder in the uploads
+# directory, $es_uploads_php was looked up with the folder's address (allowed), and Nginx's own
+# redirect to the folder's index.php kept that answer, so the file ran. "volatile" makes Nginx look
+# it up again. This adds it to the $es_uploads_php map in map-cache.conf, tests the configuration,
+# and reloads Nginx when it runs; the file is put back when the test fails. ES_NGINX_GLOBALS
+# overrides /etc/nginx/globals (for tests).
+function migrate_nginx_uploads_folder_index() {
+    local conf="${ES_NGINX_GLOBALS:-/etc/nginx/globals}/map-cache.conf"
+    local backup="${conf}.pre-volatile" start='map $uri $es_uploads_php {'
+
+    [[ -f "${conf}" ]] || return 0
+    ES_START="${start}" awk '$0 == ENVIRON["ES_START"] { inside = 1 } inside && $1 == "volatile;" { found = 1 } inside && /^}/ { exit } END { exit !found }' "${conf}" && return 0
+    if [[ "$(grep -cxF -e "${start}" "${conf}")" != "1" ]]; then
+        echo "Error: ${conf} does not have EngineScript's \$es_uploads_php map, so it was left unchanged. Run Update Nginx, which writes EngineScript's files." >&2
+        return 1
+    fi
+
+    echo "Nginx: PHP files in the uploads folder no longer run through their folder's address..."
+    cp -p "${conf}" "${backup}" || return 1
+    # Written into the file itself, which keeps its owner and mode
+    ES_START="${start}" awk '{ print } $0 == ENVIRON["ES_START"] {
+        print "  # Look the path up again after an internal redirect: a request for a folder is redirected to its"
+        print "  # index.php, and the folder\047s own answer (0) would let that file run in the uploads directory"
+        print "  volatile;"
+    }' "${backup}" > "${conf}"
+
+    if ! nginx -t > /dev/null 2>&1; then
+        mv -f "${backup}" "${conf}"
+        echo "Error: nginx -t failed, so ${conf} was put back: an index.php in the uploads folder can still run. The next EngineScript update tries again." >&2
+        return 1
+    fi
+    rm -f "${backup}"
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}
+
+
+# ----------------------------------------------------------------
+# Nginx: a cached page nobody asks for is kept 9 hours instead of a day
+#
+# An expired page (3 hours) stays in the cache until nobody has asked for it for "inactive", and the
+# next visitor gets it at once. At 1d that page could be 27 hours old, past the 12 to 24 hours a
+# WordPress form token (nonce) is valid, so a form on it could fail. Only EngineScript's own 1d is
+# changed. ES_NGINX_CONF overrides /etc/nginx/nginx.conf (for tests).
+function migrate_nginx_cache_inactive() {
+    local conf="${ES_NGINX_CONF:-/etc/nginx/nginx.conf}"
+    local backup="${conf}.pre-inactive" match='^[[:space:]]*fastcgi_cache_path [^;]*keys_zone=EngineScriptWP:[^;]* inactive=1d[ ;]'
+
+    [[ -f "${conf}" ]] || return 0
+    grep -qE "${match}" "${conf}" || return 0
+
+    echo "Nginx: cached pages nobody asks for are kept 9 hours instead of a day..."
+    cp -p "${conf}" "${backup}" || return 1
+    sed -E "/${match}/s/ inactive=1d([ ;])/ inactive=9h\1/" "${backup}" > "${conf}"
+
+    if ! nginx -t > /dev/null 2>&1; then
+        mv -f "${backup}" "${conf}"
+        echo "Error: nginx -t failed, so ${conf} was put back. The next EngineScript update tries again." >&2
+        return 1
+    fi
+    rm -f "${backup}"
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}
+
+
+# ----------------------------------------------------------------
+# Nginx: the admin subdomains see the visitor's address, not Cloudflare's
+#
+# The admin vhosts did not include cloudflare.conf and real-ip.conf, so their access logs and the
+# control panel's log held Cloudflare's address, and an "allow" rule for the owner's own address
+# refused the owner. This runs migrate_nginx_vhosts' step (add_admin_vhost_real_ip) now rather than
+# with the next Nginx update. All files are put back when Nginx's test fails. ES_NGINX_ADMIN
+# overrides /etc/nginx/admin (for tests).
+function migrate_nginx_admin_real_ip() {
+    local dir="${ES_NGINX_ADMIN:-/etc/nginx/admin}" backup file modified=0
+
+    backup="$(mktemp -d)" || return 1
+    for file in "${dir}"/admin.*.conf; do
+        [[ -f "${file}" && "${file##*/}" != "admin.localhost.conf" ]] || continue
+        cp -p "${file}" "${backup}/" || { rm -rf "${backup}"; return 1; }
+        add_admin_vhost_real_ip "${file}"
+        cmp -s "${file}" "${backup}/${file##*/}" || modified=1
+    done
+    if [[ "${modified}" -eq 0 ]]; then
+        rm -rf "${backup}"
+        return 0
+    fi
+
+    echo "Nginx: the admin subdomains see the visitor's address instead of Cloudflare's..."
+    if ! nginx -t > /dev/null 2>&1; then
+        cp -p "${backup}"/admin.*.conf "${dir}/"
+        rm -rf "${backup}"
+        echo "Error: nginx -t failed, so the admin vhosts in ${dir} were put back: they still log Cloudflare's address. The next EngineScript update tries again." >&2
+        return 1
+    fi
+    rm -rf "${backup}"
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}
+
+
+# ----------------------------------------------------------------
+# Nginx: keeps running when the kernel stops one of its workers for lack of memory
+#
+# systemd's default OOMPolicy (stop) answers that by stopping the whole service, every site with
+# it, until Restart= starts it again 5 seconds later. Nginx's master replaces a lost worker by
+# itself. systemd applies the setting at daemon-reload, without a restart. ES_SYSTEMD_DIR overrides
+# /etc/systemd/system (for tests).
+function migrate_nginx_oom_policy() {
+    local unit="${ES_SYSTEMD_DIR:-/etc/systemd/system}/nginx.service"
+
+    [[ -f "${unit}" ]] || return 0
+    grep -qE '^OOMPolicy=' "${unit}" && return 0
+    if [[ "$(grep -cx 'RestartSec=5s' "${unit}")" != "1" ]]; then
+        echo "Error: ${unit} is not EngineScript's own, so it was left unchanged. Add OOMPolicy=continue to its [Service] section, or run Update Nginx, which writes EngineScript's file." >&2
+        return 1
+    fi
+
+    echo "Nginx: it now keeps running when a worker is stopped for lack of memory..."
+    sed -i '/^RestartSec=5s$/a\
+# When the kernel stops one worker for lack of memory, the master starts another; systemd'"'"'s\
+# default (stop) would stop all of Nginx\
+OOMPolicy=continue' "${unit}" || return 1
+    systemctl daemon-reload
+}
