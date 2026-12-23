@@ -12,6 +12,7 @@ Changes are organized by date, with the most recent changes listed first.
   - Create Domain, Import Domain, and staging copies compare the new site's prefix with every other site's, and pick another when it is taken.
   - The next EngineScript update gives a new prefix to each site whose prefix is shared, empty, or missing; the first site keeps a shared one. A site that gets a new prefix starts with an empty object cache. The other sites' caches are not touched.
   - A site whose `wp-config.php` sets no `WP_REDIS_DATABASE` uses database 0, and now counts as using it, so no other site is given that number. The update also moves a site that already shares it.
+- **An updated CSS or JavaScript file is served at once:** for up to 2 minutes after a plugin or theme update replaced one, Nginx could still send the old file under the new address (`?ver=`), and Cloudflare and browsers then kept it for up to a year. Nginx now looks on the disk for every request for these files. How long Cloudflare and browsers keep them has not changed. The EngineScript update adds the setting to `/etc/nginx/globals/static-files.conf` once. An old file that Cloudflare has already stored stays until you clear Cloudflare's cache.
 
 ## 2026-12-22
 
