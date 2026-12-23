@@ -76,6 +76,10 @@ ONE_TIME_UPGRADES=(
   "migrate_redis_apt_key|Redis: its apt repository's new signing key installed (Redis revoked the old one; security)"
   "migrate_wp_cli_packages_shared|WP-CLI: its packages moved to a shared folder, so the doctor scan runs as www-data, not root (security)"
   "migrate_nginx_purge_anchor|Nginx: the cache purge location matches only paths that start with /purge/ (security)"
+  "migrate_nginx_uploads_folder_index|Nginx: an index.php in the uploads folder no longer runs through its folder's address (security)"
+  "migrate_nginx_admin_real_ip|Nginx: the admin subdomains log and check the visitor's address, not Cloudflare's"
+  "migrate_nginx_cache_inactive|Nginx: cached pages nobody asks for are kept 9 hours, so form tokens in them still work"
+  "migrate_nginx_oom_policy|Nginx: keeps running when the kernel stops a worker for lack of memory"
 )
 
 RECORD_ALL=0

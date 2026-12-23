@@ -2178,7 +2178,27 @@ function migrate_nginx_vhosts() {
         if [[ "${file_path}" == /etc/nginx/admin/admin.*.conf ]] && grep -q '^[[:space:]]*fastcgi_split_path_info ' "${file_path}"; then
             sed -i '/^[[:space:]]*fastcgi_split_path_info /d' "${file_path}"
         fi
+
+        # 2026-12: admin vhosts log the visitor's address, and check it in "allow" and "deny"
+        # rules, instead of Cloudflare's
+        if [[ "${file_path}" == /etc/nginx/admin/admin.*.conf && "${file_path}" != "/etc/nginx/admin/admin.localhost.conf" ]]; then
+            add_admin_vhost_real_ip "${file_path}"
+        fi
     done
+}
+
+# Usage: add_admin_vhost_real_ip <admin vhost file>
+# Include cloudflare.conf and real-ip.conf below server_name, as in admin.your-domain.conf. A file
+# that already includes either one is left alone.
+function add_admin_vhost_real_ip() {
+    local file_path="$1" globals="${ES_NGINX_GLOBALS:-/etc/nginx/globals}"
+    [[ -f "${globals}/cloudflare.conf" && -f "${globals}/real-ip.conf" ]] || return 0
+    grep -qE '^[[:space:]]*include /etc/nginx/globals/(cloudflare|real-ip)\.conf;' "${file_path}" && return 0
+    sed -i '/^[[:space:]]*server_name admin\./a\
+\
+  # The visitor'"'"'s address instead of Cloudflare'"'"'s, for the logs and the IP access control below\
+  include /etc/nginx/globals/cloudflare.conf;\
+  include /etc/nginx/globals/real-ip.conf;' "${file_path}"
 }
 
 
@@ -2511,6 +2531,8 @@ function install_enginescript_sysctl() {
     echo tls > /etc/modules-load.d/tls.conf
     modprobe tls 2> /dev/null || true
 
+    keep_ufw_log_martians
+
     sysctl -w net.ipv4.ip_local_port_range="32768 60999" > /dev/null 2>&1
     sysctl -w net.unix.max_dgram_qlen=512 > /dev/null 2>&1
     sysctl -w net.ipv4.ipfrag_high_thresh=4194304 net.ipv4.ipfrag_low_thresh=3145728 > /dev/null 2>&1
@@ -2519,6 +2541,14 @@ function install_enginescript_sysctl() {
     sysctl -w net.core.rmem_default=212992 net.core.wmem_default=212992 > /dev/null 2>&1
 
     sysctl --system > /dev/null 2>> "${ES_STEP_ERROR_LOG}" || true
+}
+
+# UFW applies its own sysctl file whenever it starts or reloads, and that file turns log_martians
+# off. Turn it on there too, as in 60-enginescript.conf. ES_UFW_SYSCTL overrides the file (for tests).
+function keep_ufw_log_martians() {
+    local ufw_conf="${ES_UFW_SYSCTL:-/etc/ufw/sysctl.conf}"
+    [[ -f "${ufw_conf}" ]] || return 0
+    sed -i -E 's#^(net/ipv4/conf/(all|default)/log_martians)=0$#\1=1#' "${ufw_conf}"
 }
 
 
