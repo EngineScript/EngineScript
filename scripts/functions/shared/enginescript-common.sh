@@ -2183,13 +2183,17 @@ function migrate_nginx_vhosts() {
 
 
 # ----------------------------------------------------------------
-# Redis database numbers of the sites
+# Redis database numbers and key prefixes of the sites
 #
 # Each site uses its own Redis database (WP_REDIS_DATABASE in its wp-config.php), so the Redis
 # Object Cache plugin's "flush cache" (FLUSHDB) empties only that site's cache. "databases" in
 # redis.conf sets how many exist (128; each costs about 6 KB). A new site gets the lowest number
-# no other site uses, so removing a site frees its number. ES_REDIS_CONF and ES_SITES_ROOT
-# override the paths (for tests).
+# no other site uses, so removing a site frees its number.
+#
+# Each site also has its own key prefix (WP_REDIS_PREFIX), so two sites that do end up on one
+# database still never mix up their caches: with the same database, prefix, and table prefix,
+# one site gets the other's options, and visitors are redirected to the other domain. Staging
+# copies are sites here too. ES_REDIS_CONF and ES_SITES_ROOT override the paths (for tests).
 # shellcheck disable=SC2034  # also read by migrate_redis_databases (enginescript-upgrades.sh)
 REDIS_MIN_DATABASES=128
 
@@ -2198,12 +2202,42 @@ function get_redis_database_count() {
     awk '$1 == "databases" {print $2; exit}' "${ES_REDIS_CONF:-/etc/redis/redis.conf}"
 }
 
-# Print the Redis database number a wp-config.php sets (nothing when it sets none)
-function get_site_redis_database() {
-    sed -n "s/^[[:space:]]*define([[:space:]]*['\"]WP_REDIS_DATABASE['\"][[:space:]]*,[[:space:]]*\([0-9]\{1,\}\)[[:space:]]*).*/\1/p" "$1" | head -n 1
+# True when a wp-config.php defines the constant (a commented-out line does not count)
+# Usage: wp_config_defines <wp-config.php> <constant>
+function wp_config_defines() {
+    grep -q "^[[:space:]]*define([[:space:]]*['\"]$2['\"]" "$1"
 }
 
-# Print "<number> <wp-config.php>" for every site that sets a Redis database
+# Print the Redis database number a site uses: the one its wp-config.php sets, or 0, the Redis
+# Object Cache plugin's default, when it sets none. Prints nothing for a value that is not a
+# plain number.
+function get_site_redis_database() {
+    if ! wp_config_defines "$1" WP_REDIS_DATABASE; then
+        echo 0
+        return 0
+    fi
+    sed -n "s/^[[:space:]]*define([[:space:]]*['\"]WP_REDIS_DATABASE['\"][[:space:]]*,[[:space:]]*['\"]\{0,1\}\([0-9]\{1,\}\)['\"]\{0,1\}[[:space:]]*).*/\1/p" "$1" | head -n 1
+}
+
+# Print the Redis key prefix a wp-config.php sets (nothing when it sets none)
+function get_site_redis_prefix() {
+    sed -n "s/^[[:space:]]*define([[:space:]]*['\"]WP_REDIS_PREFIX['\"][[:space:]]*,[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" "$1" | head -n 1
+}
+
+# Set a constant to a plain value in a site's wp-config.php: the value is replaced, or the line is
+# added above the one that loads WordPress when the file does not define the constant. A site's
+# own wp-config.php is edited as www-data (sed_in_place), a draft as root. The caller reads the
+# value back to check it.
+# Usage: set_site_redis_constant <wp-config.php> <constant> <number, or 'string' with its quotes>
+function set_site_redis_constant() {
+    if wp_config_defines "$1" "$2"; then
+        sed_in_place "$1" "s/^\([[:space:]]*define([[:space:]]*['\"]$2['\"][[:space:]]*,[[:space:]]*\)\([0-9]\{1,\}\|'[^']*'\|\"[^\"]*\"\)/\1$3/"
+    else
+        sed_in_place "$1" "0,/^[[:space:]]*require.*wp-settings\.php/s/^[[:space:]]*require.*wp-settings\.php/define( '$2', $3 );\n&/"
+    fi
+}
+
+# Print "<number> <wp-config.php>" for every site
 function list_site_redis_databases() {
     local wp_config number
     for wp_config in "${ES_SITES_ROOT:-/var/www/sites}"/*/html/wp-config.php; do
@@ -2248,8 +2282,7 @@ function assign_site_redis_database() {
         set_redis_database_count $((count * 2))
     fi
 
-    # A site's own wp-config.php is edited as www-data (sed_in_place), a draft as root
-    sed_in_place "${wp_config}" "s/^\([[:space:]]*define([[:space:]]*['\"]WP_REDIS_DATABASE['\"][[:space:]]*,[[:space:]]*\)[0-9]\{1,\}/\1${number}/"
+    set_site_redis_constant "${wp_config}" WP_REDIS_DATABASE "${number}"
     if [[ "$(get_site_redis_database "${wp_config}")" != "${number}" ]]; then
         echo "Error: Could not set WP_REDIS_DATABASE in ${wp_config}." >&2
         return 1
@@ -2257,26 +2290,70 @@ function assign_site_redis_database() {
     echo "Redis database ${number}: ${wp_config}"
 }
 
-# Delete one site's keys from Redis, for a site being removed, without restarting Redis or
-# touching other sites' caches. Redis Object Cache names keys
-# "<WP_REDIS_PREFIX><table prefix without _-:$ at its ends>:<group>:<key>", so the match is
-# exact even where two sites still share a database number.
-function flush_site_redis_cache() {
-    local wp_config="$1" number salt table_prefix pattern
-    local -a cli=(redis-cli -s /run/redis/redis-server.sock)
+# True when another site uses the Redis key prefix
+# Usage: redis_prefix_in_use <prefix> <wp-config.php of the site that wants it>
+function redis_prefix_in_use() {
+    local wp_config
+    for wp_config in "${ES_SITES_ROOT:-/var/www/sites}"/*/html/wp-config.php; do
+        [[ -f "${wp_config}" && "${wp_config}" != "$2" ]] || continue
+        if [[ "$(get_site_redis_prefix "${wp_config}")" == "$1" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
 
-    [[ -f "${wp_config}" ]] || return 0
+# Print a Redis key prefix for a site that no other site uses: made from its domain, or a random
+# one when another site has that already
+# Usage: new_site_redis_prefix <domain> <wp-config.php>
+function new_site_redis_prefix() {
+    local prefix random
+    prefix="es_$(printf '%s' "$1" | sha256sum | cut -c1-12)"
+    while redis_prefix_in_use "${prefix}" "$2"; do
+        random="$(es_random 12)" || return 1
+        prefix="es_${random}"
+    done
+    echo "${prefix}"
+}
+
+# Print "<database number> <start of the site's key names>" for a site: Redis Object Cache names
+# keys "<WP_REDIS_PREFIX><table prefix without _-:$ at its ends>:<group>:<key>". Prints nothing
+# when wp-config.php has no usable values.
+# Usage: get_site_redis_keys <wp-config.php>
+function get_site_redis_keys() {
+    local wp_config="$1" number salt table_prefix
+
     number="$(get_site_redis_database "${wp_config}")"
-    salt="$(sed -n "s/^[[:space:]]*define([[:space:]]*['\"]WP_REDIS_PREFIX['\"][[:space:]]*,[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" "${wp_config}" | head -n 1)"
+    salt="$(get_site_redis_prefix "${wp_config}")"
     table_prefix="$(sed -n "s/^[[:space:]]*\$table_prefix[[:space:]]*=[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" "${wp_config}" | head -n 1)"
     table_prefix="$(sed -e 's/^[-_:$]*//' -e 's/[-_:$]*$//' <<< "${table_prefix}")"
     if [[ ! "${number}" =~ ^[0-9]+$ || ! "${salt}" =~ ^[A-Za-z0-9_.-]+$ || ! "${table_prefix}" =~ ^[A-Za-z0-9_]*$ ]]; then
+        return 0
+    fi
+    echo "${number} ${salt}${table_prefix}:"
+}
+
+# Delete the keys whose names start with the given text from one Redis database
+# Usage: delete_redis_keys <database number> <start of the key names>
+function delete_redis_keys() {
+    local -a cli=(redis-cli -s /run/redis/redis-server.sock -n "$1")
+    "${cli[@]}" --scan --pattern "$2*" | xargs -r -n 500 "${cli[@]}" UNLINK > /dev/null
+}
+
+# Delete one site's keys from Redis, for a site being removed, without restarting Redis or
+# touching other sites' caches. The key names start with the site's own prefix, so the match is
+# exact even where two sites still share a database number.
+function flush_site_redis_cache() {
+    local wp_config="$1" number key_start
+
+    [[ -f "${wp_config}" ]] || return 0
+    read -r number key_start < <(get_site_redis_keys "${wp_config}") || true
+    if [[ -z "${key_start}" ]]; then
         echo "No usable Redis database or key prefix in ${wp_config}; nothing deleted from Redis."
         return 0
     fi
-    pattern="${salt}${table_prefix}:*"
-    "${cli[@]}" -n "${number}" --scan --pattern "${pattern}" | xargs -r -n 500 "${cli[@]}" -n "${number}" UNLINK > /dev/null
-    echo "Deleted the site's Redis keys (${pattern}) from database ${number}."
+    delete_redis_keys "${number}" "${key_start}"
+    echo "Deleted the site's Redis keys (${key_start}*) from database ${number}."
 }
 
 

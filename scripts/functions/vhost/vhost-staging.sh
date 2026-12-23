@@ -276,7 +276,7 @@ copy_files() {
 # links; every edit of them runs as www-data, so a link leads only where www-data could write,
 # and sed -i cannot copy a root file's contents into the copy.
 configure_wp_config() {
-  local wp_config="${STAGING_ROOT}/wp-config.php" live="${DOMAIN//./\\.}"
+  local wp_config="${STAGING_ROOT}/wp-config.php" live="${DOMAIN//./\\.}" redis_prefix
   # www.<domain> first: the address of a site that kept www when it was imported
   sed_in_place "${wp_config}" -e "s|//www\\.${live}|//${STAGING}|g" \
          -e "s|//${live}|//${STAGING}|g" \
@@ -289,7 +289,8 @@ configure_wp_config() {
     return 1
   fi
   # Its own Redis key prefix and database, so the copy never reads or flushes the live site's cache
-  wp_staging config set WP_REDIS_PREFIX "es_$(printf '%s' "${STAGING}" | sha256sum | cut -c1-12)" --type=constant --quiet || return 1
+  redis_prefix="$(new_site_redis_prefix "${STAGING}" "${wp_config}")" || return 1
+  wp_staging config set WP_REDIS_PREFIX "${redis_prefix}" --type=constant --quiet || return 1
   assign_site_redis_database "${wp_config}" > /dev/null || log "Warning: The staging copy shares Redis database 0 (its keys still have their own prefix)."
   wp_staging config set WP_ENVIRONMENT_TYPE staging --type=constant --quiet || return 1
   log "Set up wp-config.php for the staging copy."

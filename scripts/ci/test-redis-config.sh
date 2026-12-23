@@ -5,12 +5,13 @@
 # assign_site_redis_database must give each site the lowest Redis database number no other
 # site uses, and double "databases" in redis.conf when every number is taken;
 # migrate_redis_databases must raise older servers to 128 databases and move sites that share
-# a number; migrate_redis_lazy_user_flush must add lazyfree-lazy-user-flush to older servers'
+# a number; new_site_redis_prefix must never give a site a key prefix that another site uses, and
+# migrate_redis_prefixes must replace the shared, empty, and missing ones; migrate_redis_lazy_user_flush must add lazyfree-lazy-user-flush to older servers'
 # redis.conf and apply it to the running Redis; migrate_redis_tcp_off must set port 0 in older
 # servers' redis.conf, and apply_redis_port_setting apply it to the running Redis without a
 # restart; clear_redis_cache must use the socket. Sites are wp-config.php copies of EngineScript's
-# template in a temporary sites directory; restart_service and redis-cli are replaced with
-# stand-ins that record what they were asked to do.
+# template in a temporary sites directory; restart_service, systemctl, and redis-cli are replaced
+# with stand-ins that record what they were asked to do.
 
 set -euo pipefail
 
@@ -64,10 +65,21 @@ SUPPORTED_PHP_VERSIONS=(
 source "${REPO_ROOT}/scripts/functions/shared/enginescript-common.sh"
 # shellcheck source=scripts/functions/shared/enginescript-upgrades.sh
 source "${REPO_ROOT}/scripts/functions/shared/enginescript-upgrades.sh"
+# shellcheck source=scripts/functions/shared/enginescript-shared-vhost.sh
+source "${REPO_ROOT}/scripts/functions/shared/enginescript-shared-vhost.sh"
 
 RESTARTS=0
 restart_service() {
   RESTARTS=$((RESTARTS + 1))
+}
+
+# PHP-FPM runs; its reloads go to the same log as redis-cli's calls, to check their order
+# shellcheck disable=SC2034  # read by clear_moved_redis_keys (enginescript-upgrades.sh)
+PHP_VER="8.5"
+systemctl() {
+  if [[ "$1" == "reload" ]]; then
+    echo "reload $2" >> "${REDIS_CLI_LOG}"
+  fi
 }
 
 TESTS_PASSED=0
@@ -116,6 +128,25 @@ new_site() {
 
 db_of() {
   get_site_redis_database "${ES_SITES_ROOT}/$1/html/wp-config.php"
+}
+
+# Create a site with a database number, a key prefix, and the table prefix wp_
+add_prefixed_site() {
+  add_site "$1" "$2"
+  sed -i -e "s/SEDREDISPREFIX/$3/" -e "s/SEDPREFIX_/wp_/" "${ES_SITES_ROOT}/$1/html/wp-config.php"
+}
+
+prefix_of() {
+  get_site_redis_prefix "${ES_SITES_ROOT}/$1/html/wp-config.php"
+}
+
+# Usage: matches "<description>" "<value>" "<regular expression>"
+matches() {
+  if [[ "$2" =~ $3 ]]; then
+    pass "$1"
+  else
+    fail "$1 ('$2' does not match $3)"
+  fi
 }
 
 echo "Template and redis.conf"
@@ -257,6 +288,122 @@ else
 fi
 : > "${REDIS_SCAN_KEYS}"
 
+echo "A site without a database number uses 0"
+reset_server 128
+add_site a.test
+sed -i '/WP_REDIS_DATABASE/d' "${ES_SITES_ROOT}/a.test/html/wp-config.php"
+check "a site that sets no number counts as 0" "$(db_of a.test)" "0"
+new_site b.test
+check "so a new site does not take 0" "$(db_of b.test)" "1"
+add_site quoted.test
+sed -i "s/WP_REDIS_DATABASE', 0/WP_REDIS_DATABASE', '2'/" "${ES_SITES_ROOT}/quoted.test/html/wp-config.php"
+check "a number in quotes counts too" "$(db_of quoted.test)" "2"
+add_site c.test
+sed -i "s|^define( 'WP_REDIS_DATABASE'|//&|" "${ES_SITES_ROOT}/c.test/html/wp-config.php"
+check "so does a site whose line is commented out" "$(db_of c.test)" "0"
+migrate_redis_databases > /dev/null
+check "the update moves the second site on 0 by adding the line" "$(db_of a.test) $(db_of c.test)" "0 3"
+check "the line is above the one that loads WordPress" \
+  "$(grep -B1 'wp-settings.php' "${ES_SITES_ROOT}/c.test/html/wp-config.php" | head -n 1)" "define( 'WP_REDIS_DATABASE', 3 );"
+if command -v php > /dev/null; then
+  if php -l "${ES_SITES_ROOT}/c.test/html/wp-config.php" > /dev/null; then
+    pass "wp-config.php is still valid PHP"
+  else
+    fail "wp-config.php is not valid PHP after the line was added"
+  fi
+fi
+
+echo "New sites: a key prefix no other site uses"
+reset_server 128
+add_site example.com
+configure_redis example.com "${ES_SITES_ROOT}/example.com/html/wp-config.php" > /dev/null
+check "made from the whole domain" "$(prefix_of example.com)" "es_$(printf 'example.com' | sha256sum | cut -c1-12)"
+add_site example.org
+configure_redis example.org "${ES_SITES_ROOT}/example.org/html/wp-config.php" > /dev/null
+matches "a domain with the same first letters gets another" "$(prefix_of example.org)" '^es_[0-9a-f]{12}$'
+check "the two differ" "$([[ "$(prefix_of example.com)" != "$(prefix_of example.org)" ]] && echo differ)" "differ"
+# Another site already has the prefix the new domain would get
+taken_prefix="es_$(printf 'new.test' | sha256sum | cut -c1-12)"
+add_prefixed_site other.test 5 "${taken_prefix}"
+add_site new.test
+configure_redis new.test "${ES_SITES_ROOT}/new.test/html/wp-config.php" > /dev/null
+matches "a prefix that is taken is replaced by a random one" "$(prefix_of new.test)" '^es_[A-Za-z0-9]{12}$'
+check "which is not the taken one" "$([[ "$(prefix_of new.test)" != "${taken_prefix}" ]] && echo differ)" "differ"
+check "the other site keeps its prefix" "$(prefix_of other.test)" "${taken_prefix}"
+check "a site does not count its own prefix as taken" \
+  "$(new_site_redis_prefix new.test "${ES_SITES_ROOT}/other.test/html/wp-config.php")" "${taken_prefix}"
+add_site noline.test
+sed -i '/WP_REDIS_PREFIX/d' "${ES_SITES_ROOT}/noline.test/html/wp-config.php"
+if configure_redis noline.test "${ES_SITES_ROOT}/noline.test/html/wp-config.php" > /dev/null; then
+  fail "configure_redis succeeded without setting a prefix"
+else
+  pass "configure_redis fails when the prefix is not set"
+fi
+for script in vhost-install vhost-import; do
+  check "${script}.sh stops then" "$(grep -c 'configure_redis .* || die ' "${REPO_ROOT}/scripts/functions/vhost/${script}.sh")" "1"
+done
+check "vhost-staging.sh takes a prefix no other site uses" \
+  "$(grep -c 'redis_prefix="$(new_site_redis_prefix "${STAGING}" "${wp_config}")" || return 1' "${REPO_ROOT}/scripts/functions/vhost/vhost-staging.sh")" "1"
+
+echo "Update: shared, empty, and missing key prefixes"
+reset_server 128
+add_prefixed_site example.com 0 examp
+add_prefixed_site example.net 1 other
+add_prefixed_site example.org 2 examp
+add_prefixed_site noprefix.test 3 ""
+add_prefixed_site placeholder.test 4 SEDREDISPREFIX
+add_prefixed_site missing.test 5 gone
+sed -i '/WP_REDIS_PREFIX/d' "${ES_SITES_ROOT}/missing.test/html/wp-config.php"
+cp "${ES_SITES_ROOT}/example.org/html/wp-config.php" "${WORK}/wp-config.before"
+cat > "${REDIS_SCAN_KEYS}" << 'EOF'
+exampwp:options:alloptions
+otherwp:options:alloptions
+EOF
+: > "${REDIS_CLI_LOG}"
+migrate_redis_prefixes > /dev/null
+check "the first site keeps the shared prefix, an unshared one stays" "$(prefix_of example.com) $(prefix_of example.net)" "examp other"
+check "the second site gets its own" "$(prefix_of example.org)" "es_$(printf 'example.org' | sha256sum | cut -c1-12)"
+check "only that line of its wp-config.php changes" \
+  "$(diff "${WORK}/wp-config.before" "${ES_SITES_ROOT}/example.org/html/wp-config.php" | grep -c '^[<>]')" "2"
+matches "an empty prefix is replaced" "$(prefix_of noprefix.test)" '^es_[0-9a-f]{12}$'
+matches "so is the template's placeholder" "$(prefix_of placeholder.test)" '^es_[0-9a-f]{12}$'
+matches "a missing one is added" "$(prefix_of missing.test)" '^es_[0-9a-f]{12}$'
+check "every site has a different prefix" \
+  "$(for site in "${ES_SITES_ROOT}"/*; do prefix_of "${site##*/}"; done | sort -u | wc -l | tr -d ' ')" "6"
+check "database numbers stay" "$(db_of example.com) $(db_of example.org) $(db_of missing.test)" "0 2 5"
+check "PHP-FPM reloads once, before any key is deleted" \
+  "$(grep -c '^reload ' "${REDIS_CLI_LOG}") $(head -n 1 "${REDIS_CLI_LOG}")" "1 reload php8.5-fpm"
+check "the old keys are deleted from the changed site's database only" "$(grep 'UNLINK' "${REDIS_CLI_LOG}")" \
+  "-s /run/redis/redis-server.sock -n 2 UNLINK exampwp:options:alloptions"
+check "no FLUSHDB, FLUSHALL, or restart" "$(grep -c 'FLUSH' "${REDIS_CLI_LOG}" || true) ${RESTARTS}" "0 0"
+prefixes_before="$(cat "${ES_SITES_ROOT}"/*/html/wp-config.php | sha256sum)"
+: > "${REDIS_CLI_LOG}"
+migrate_redis_prefixes > /dev/null
+check "a second run changes nothing" "$(cat "${ES_SITES_ROOT}"/*/html/wp-config.php | sha256sum) $(wc -l < "${REDIS_CLI_LOG}" | tr -d ' ')" "${prefixes_before} 0"
+
+echo "Update: sites that share the database number and the prefix"
+reset_server 128
+add_prefixed_site example.com 0 examp
+add_prefixed_site example.org 0 examp
+: > "${REDIS_CLI_LOG}"
+migrate_redis_prefixes > /dev/null
+check "both are separated" "$(db_of example.com) $(db_of example.org) $(prefix_of example.com)" "0 1 examp"
+matches "the second site has a new prefix" "$(prefix_of example.org)" '^es_[0-9a-f]{12}$'
+check "the keys the two mixed are deleted from the database they shared" \
+  "$(grep -c -- '-n 0 UNLINK exampwp:options:alloptions' "${REDIS_CLI_LOG}")" "1"
+: > "${REDIS_SCAN_KEYS}"
+
+echo "Update: a prefix that cannot be written"
+reset_server 128
+add_prefixed_site example.com 0 examp
+add_prefixed_site example.org 1 examp
+sed -i -e '/WP_REDIS_PREFIX/d' -e '/wp-settings.php/d' "${ES_SITES_ROOT}/example.org/html/wp-config.php"
+if migrate_redis_prefixes > /dev/null 2>&1; then
+  fail "migrate_redis_prefixes succeeded without setting the prefix"
+else
+  pass "migrate_redis_prefixes fails, so it runs again on the next update"
+fi
+
 echo "No TCP: port 0"
 check "the template sets port 0" "$(grep -c '^port 0$' "${REPO_ROOT}/config/etc/redis/redis.conf")" "1"
 check "the template keeps the socket" "$(grep -c '^unixsocket /run/redis/redis-server.sock$' "${REPO_ROOT}/config/etc/redis/redis.conf")" "1"
@@ -299,6 +446,11 @@ if migrate_redis_databases > /dev/null; then
   pass "no redis.conf: databases step does nothing"
 else
   fail "migrate_redis_databases failed without redis.conf"
+fi
+if migrate_redis_prefixes > /dev/null; then
+  pass "no redis.conf: key prefix step does nothing"
+else
+  fail "migrate_redis_prefixes failed without redis.conf"
 fi
 if migrate_redis_lazy_user_flush > /dev/null; then
   pass "no redis.conf: lazy flush step does nothing"

@@ -646,19 +646,21 @@ install_extra_wp_plugins() {
 
 
 #----------------------------------------------------------------------------------
-# Configure Redis for WordPress site
+# Configure Redis for WordPress site. Returns 1 when the site's key prefix cannot be set.
 configure_redis() {
   local SITE_URL="$1"
   local WP_CONFIG_PATH="$2"
-  
+  local REDISPREFIX
+
   # Give the site its own Redis database (the lowest number no other site uses)
   if ! assign_site_redis_database "${WP_CONFIG_PATH}"; then
-    echo "Warning: The site uses Redis database 0, which other sites may share." >&2
+    echo "Warning: The site uses Redis database 0, which other sites may share. Its own key prefix keeps their caches apart." >&2
   fi
 
-  # Set Redis Prefix
-  REDISPREFIX="es_$(printf '%s' "${SITE_URL}" | sha1sum | cut -c1-12)"
+  # Give the site its own Redis key prefix (one no other site uses)
+  REDISPREFIX="$(new_site_redis_prefix "${SITE_URL}" "${WP_CONFIG_PATH}")" || return 1
   sed_in_place "${WP_CONFIG_PATH}" "s|SEDREDISPREFIX|${REDISPREFIX}|g"
+  [[ "$(get_site_redis_prefix "${WP_CONFIG_PATH}")" == "${REDISPREFIX}" ]]
 }
 
 

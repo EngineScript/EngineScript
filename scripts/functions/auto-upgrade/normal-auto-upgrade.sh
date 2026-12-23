@@ -76,6 +76,7 @@ ONE_TIME_UPGRADES=(
   "migrate_redis_apt_key|Redis: its apt repository's new signing key installed (Redis revoked the old one; security)"
   "migrate_wp_cli_packages_shared|WP-CLI: its packages moved to a shared folder, so the doctor scan runs as www-data, not root (security)"
   "migrate_nginx_purge_anchor|Nginx: the cache purge location matches only paths that start with /purge/ (security)"
+  "migrate_redis_prefixes|Redis: every site on its own key prefix, so two sites never mix up their caches"
 )
 
 RECORD_ALL=0
