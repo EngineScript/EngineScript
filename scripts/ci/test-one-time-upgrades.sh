@@ -1732,6 +1732,53 @@ check "a server without the files is fine" "${RUN}" "0000"
 unset -f nginx systemctl old_audit_files run_audit_upgrades audit_same
 unset ES_NGINX_GLOBALS ES_NGINX_CONF ES_NGINX_ADMIN ES_SYSTEMD_DIR
 
+echo "migrate_nginx_css_js_file_cache"
+export ES_NGINX_GLOBALS="${WORK}/css-js"
+CSS_JS_TEMPLATE="${REPO_ROOT}/config/etc/nginx/globals/static-files.conf"
+CSS_JS_CONF="${ES_NGINX_GLOBALS}/static-files.conf"
+mkdir -p "${ES_NGINX_GLOBALS}"
+nginx() { return "${NGINX_T}"; }
+systemctl() {
+  if [[ "$1" == "reload" ]]; then RELOADS=$((RELOADS + 1)); fi
+}
+# static-files.conf as it was before 2026-12-23
+old_static_files() {
+  RELOADS=0 NGINX_T=0
+  sed -e '/^  # Look on the disk for every request/,/^  open_file_cache off;$/d' "${CSS_JS_TEMPLATE}" > "${CSS_JS_CONF}"
+}
+run_css_js_upgrade() {
+  if migrate_nginx_css_js_file_cache > /dev/null 2>&1; then RUN=0; else RUN=1; fi
+}
+check "the template turns the file cache off in two locations" "$(grep -c '^  open_file_cache off;$' "${CSS_JS_TEMPLATE}")" "2"
+old_static_files
+check "the old file does not" "$(grep -c 'open_file_cache' "${CSS_JS_CONF}")" "0"
+run_css_js_upgrade
+check "it runs, and Nginx reloads" "${RUN}:${RELOADS}" "0:1"
+check "the file is then the same as the template" "$(cmp -s "${CSS_JS_CONF}" "${CSS_JS_TEMPLATE}" && echo same)" "same"
+run_css_js_upgrade
+check "running it again changes nothing" "${RUN}:${RELOADS}:$(cmp -s "${CSS_JS_CONF}" "${CSS_JS_TEMPLATE}" && echo same)" "0:1:same"
+check "no backup file is left" "$(find "${ES_NGINX_GLOBALS}" -type f | wc -l | tr -d ' ')" "1"
+old_static_files
+cp "${CSS_JS_CONF}" "${WORK}/static-files.before"
+NGINX_T=1
+run_css_js_upgrade
+check "a failed nginx -t puts the file back, without a reload" "${RUN}:${RELOADS}:$(cmp -s "${CSS_JS_CONF}" "${WORK}/static-files.before" && echo same)" "1:0:same"
+old_static_files
+sed -i 's|^location ~\* \\\.(?:css.*|&\n  open_file_cache max=50;|' "${CSS_JS_CONF}"
+run_css_js_upgrade
+check "a location with an owner's own value keeps it; the other gets the line" \
+  "${RUN}:$(grep -c 'open_file_cache max=50;' "${CSS_JS_CONF}"):$(grep -c '^  open_file_cache off;$' "${CSS_JS_CONF}"):$(grep -A3 'boost-cache/static/' "${CSS_JS_CONF}" | grep -c 'open_file_cache off;')" "0:1:1:1"
+old_static_files
+sed -i 's|^location ~\* \\\.(?:css.*|location ~* \\.(?:css\|js)$ {|' "${CSS_JS_CONF}"
+cp "${CSS_JS_CONF}" "${WORK}/static-files.before"
+run_css_js_upgrade
+check "a file without EngineScript's location is left alone, with an error" "${RUN}:${RELOADS}:$(cmp -s "${CSS_JS_CONF}" "${WORK}/static-files.before" && echo same)" "1:0:same"
+rm -rf "${ES_NGINX_GLOBALS}" "${WORK}/static-files.before"
+run_css_js_upgrade
+check "a server without the file is fine" "${RUN}" "0"
+unset -f nginx systemctl old_static_files run_css_js_upgrade
+unset ES_NGINX_GLOBALS
+
 echo "keep_ufw_log_martians"
 export ES_UFW_SYSCTL="${WORK}/ufw-sysctl.conf"
 printf '%s\n' '# Martians' 'net/ipv4/icmp_echo_ignore_all=0' 'net/ipv4/conf/all/log_martians=0' 'net/ipv4/conf/default/log_martians=0' > "${ES_UFW_SYSCTL}"

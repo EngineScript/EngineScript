@@ -1776,6 +1776,64 @@ function migrate_nginx_uploads_folder_index() {
 
 
 # ----------------------------------------------------------------
+# Nginx: CSS and JavaScript files are looked up on the disk for every request
+#
+# open_file_cache keeps a file it has open for up to 2 minutes (open_file_cache_valid). After an
+# update replaced a CSS or JavaScript file, the old one could go out under the new address (?ver=),
+# where Cloudflare and browsers keep it for a year. This adds "open_file_cache off" to EngineScript's
+# two CSS and JavaScript locations in static-files.conf, tests the configuration, and reloads Nginx
+# when it runs; the file is put back when the test fails. A location that sets open_file_cache
+# already is left as it is. ES_NGINX_GLOBALS overrides /etc/nginx/globals (for tests).
+function migrate_nginx_css_js_file_cache() {
+    local conf="${ES_NGINX_GLOBALS:-/etc/nginx/globals}/static-files.conf"
+    local backup="${conf}.pre-file-cache"
+    local plain='location ~* \.(?:css|m?js)(\.map)?$ {'
+    local boost='location ~* ^/wp-content/boost-cache/static/.*\.(?:css|m?js)(\.map)?$ {'
+
+    [[ -f "${conf}" ]] || return 0
+    if [[ "$(grep -cxF -e "${plain}" "${conf}")" != "1" ]]; then
+        echo "Error: ${conf} does not have EngineScript's CSS and JavaScript location, so it was left unchanged. Run Update Nginx, which writes EngineScript's files." >&2
+        return 1
+    fi
+
+    cp -p "${conf}" "${backup}" || return 1
+    # Written into the file itself, which keeps its owner and mode. The first pass over the file
+    # finds the locations that set open_file_cache already.
+    ES_PLAIN="${plain}" ES_BOOST="${boost}" awk '
+        FNR == 1 { block = "" }
+        $0 == ENVIRON["ES_PLAIN"] || $0 == ENVIRON["ES_BOOST"] { block = $0 }
+        NR == FNR {
+            if (block != "" && $1 == "open_file_cache") { has[block] = 1 }
+            if ($0 == "}") { block = "" }
+            next
+        }
+        { print }
+        block == $0 && block != "" && !(block in has) {
+            print "  # Look on the disk for every request. From open_file_cache, a file that an update replaced could go"
+            print "  # out under its new address (?ver=), where Cloudflare and browsers keep it for a year."
+            print "  open_file_cache off;"
+        }
+        $0 == "}" { block = "" }
+    ' "${backup}" "${backup}" > "${conf}"
+    if cmp -s "${backup}" "${conf}"; then
+        rm -f "${backup}"
+        return 0
+    fi
+
+    echo "Nginx: CSS and JavaScript files are looked up on the disk for every request..."
+    if ! nginx -t > /dev/null 2>&1; then
+        mv -f "${backup}" "${conf}"
+        echo "Error: nginx -t failed, so ${conf} was put back: a CSS or JavaScript file can still be served from before its update for up to 2 minutes. The next EngineScript update tries again." >&2
+        return 1
+    fi
+    rm -f "${backup}"
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}
+
+
+# ----------------------------------------------------------------
 # Nginx: a cached page nobody asks for is kept 9 hours instead of a day
 #
 # An expired page (3 hours) stays in the cache until nobody has asked for it for "inactive", and the
