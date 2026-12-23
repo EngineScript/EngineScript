@@ -6,6 +6,13 @@ Changes are organized by date, with the most recent changes listed first.
 
 ## 2026-12-23
 
+### ✨ NEW
+
+- **Clear Cloudflare's cache from the server:** `es.cloudflare-cache` asks whether to clear one site or all sites; `es.cloudflare-cache example.com` clears one, and `es.cloudflare-cache all` clears every site after asking first. Both are also in `es.menu` > Site Maintenance Tools. It uses the Cloudflare email and Global API key from `es.config`, and works on every Cloudflare plan.
+  - Only the site's own addresses are cleared (`example.com` and `www.example.com`), so other subdomains in the same Cloudflare zone keep their cache.
+  - Cloudflare's Free plan allows 25 clears at once and then 5 a minute; with more sites, the command waits and goes on.
+  - `es.cache` still clears only the server's own caches: after Cloudflare's cache is cleared, Cloudflare asks your server for every file again.
+
 ### 🐛 FIXES
 
 - **Every site now has its own Redis key prefix, and it is checked:** each site already had its own Redis database number. The key prefix (`WP_REDIS_PREFIX`) is the second safeguard: when two sites share both, one can read the other's cached settings, and visitors can be sent to the other domain. Sites created before March 2026 used the first five letters of their domain as the prefix, so `example.com` and `example.org` had the same one.

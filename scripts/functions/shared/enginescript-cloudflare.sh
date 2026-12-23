@@ -143,6 +143,83 @@ function cf_upsert_dns_record() {
 
 
 # ----------------------------------------------------------------
+# Clear one site's files from Cloudflare's cache, and print one line for the result. Only
+# <domain> and www.<domain> are cleared, so other subdomains in the zone keep theirs. Cloudflare
+# limits these calls per account (Free plan: 25 at once, then 5 a minute). When it answers that
+# the limit is reached (HTTP 429), this waits as long as the answer says and tries again, up to
+# five times. Returns 1 when the cache was not cleared.
+# Usage: clear_cloudflare_cache <domain>
+function clear_cloudflare_cache() {
+    local domain="$1" response zone message status seconds attempt
+
+    response="$(cf_request GET "/zones?name=${domain}&status=active")"
+    if ! cf_succeeded "${response}"; then
+        message="$(cf_error_message "${response}")"
+        echo "  ✗ ${domain}: ${message:-no answer from Cloudflare}"
+        return 1
+    fi
+    zone="$(cf_field "${response}" "id")"
+    if [[ -z "${zone}" ]]; then
+        echo "  ✗ ${domain}: not an active domain in this Cloudflare account"
+        return 1
+    fi
+
+    for attempt in 1 2 3 4 5 6; do
+        # curl adds a last line: the HTTP status, then the seconds to wait when there is a limit
+        response="$(cloudflare_curl -s --max-time 30 -X POST "${CF_API_BASE}/zones/${zone}/purge_cache" \
+            -H "Content-Type: application/json" --data "{\"hosts\":[\"${domain}\",\"www.${domain}\"]}" \
+            -w '\n%{http_code} %header{retry-after}')"
+        read -r status seconds <<< "${response##*$'\n'}" || true
+        response="${response%$'\n'*}"
+        if [[ "${status}" != "429" || "${attempt}" == "6" ]]; then
+            break
+        fi
+        # 5 calls a minute is one every 12 seconds; Cloudflare's longest block is 5 minutes
+        if [[ ! "${seconds}" =~ ^[0-9]{1,3}$ ]] || (( 10#${seconds} < 1 || 10#${seconds} > 300 )); then
+            seconds=15
+        fi
+        echo "  … ${domain}: Cloudflare's limit is reached; trying again in ${seconds} seconds"
+        sleep "${seconds}"
+    done
+
+    if [[ "${status}" == "429" ]]; then
+        echo "  ✗ ${domain}: Cloudflare's limit is still reached. Try again in a few minutes."
+        return 1
+    fi
+    if ! cf_succeeded "${response}"; then
+        message="$(cf_error_message "${response}")"
+        echo "  ✗ ${domain}: ${message:-no answer from Cloudflare}"
+        return 1
+    fi
+    echo "  ✓ ${domain}: cleared"
+}
+
+
+# Clear the given sites from Cloudflare's cache, one after the other (clear_cloudflare_cache), and
+# print the ones that failed. Returns 1 when any failed, or when the Cloudflare settings are
+# missing from the install options.
+# Usage: clear_cloudflare_caches <domain>...
+function clear_cloudflare_caches() {
+    local domain failed=()
+
+    if ! cf_enabled; then
+        echo "Error: The Cloudflare email and Global API key are not set. Add CF_ACCOUNT_EMAIL and CF_GLOBAL_API_KEY with es.config." >&2
+        return 1
+    fi
+    echo "Clearing Cloudflare's cache:"
+    for domain in "$@"; do
+        clear_cloudflare_cache "${domain}" || failed+=("${domain}")
+    done
+    echo ""
+    if [[ "${#failed[@]}" -gt 0 ]]; then
+        echo "Not cleared: ${failed[*]}"
+        return 1
+    fi
+    echo "Done. A visitor's browser can still show its own older copy of a file."
+}
+
+
+# ----------------------------------------------------------------
 # Print Cloudflare's IPv4 or IPv6 ranges, one per line, from cloudflare.com. Every line must be
 # an address range (CIDR); returns 1, printing nothing, when the download fails or any line is
 # not a range, so a bad download can never reach the Nginx configuration or the firewall.

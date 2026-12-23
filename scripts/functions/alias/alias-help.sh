@@ -27,21 +27,22 @@ fi
 # prints as written; double quotes expand ${BOLD} and ${NORMAL} and keep the newlines.
 printf '%s' "${BOLD}EngineScript Commands:${NORMAL}
 --------------------------------
-es.backup       - Backs up every site's database and files and the EngineScript configuration now (and to S3 if enabled)
-es.cache        - Clears FastCGI cache, OPcache, and Redis (server-wide)
-es.config       - Opens the configuration file in Nano
-es.debug        - Displays debug information for EngineScript
-es.debugmode    - Turns debug mode on or off (pauses after each install and update step); on, off, or status
-es.help         - Displays EngineScript commands and locations
-es.images       - Losslessly compress all images in the WordPress /uploads directory (server-wide)
-es.info         - Displays server information
-es.install      - Runs the main EngineScript install script
-es.menu         - EngineScript menu
-es.permissions  - Resets the permissions of all files in the WordPress directory (server-wide)
-es.restart      - Restarts Nginx and PHP-FPM (starts Redis if it is down)
-es.sites        - Lists all WordPress sites installed on the server
-es.update       - Updates EngineScript
-es.variables    - Opens the variable file in Nano. This file resets when EngineScript is updated
+es.backup           - Backs up every site's database and files and the EngineScript configuration now (and to S3 if enabled)
+es.cache            - Clears FastCGI cache, OPcache, and Redis (server-wide)
+es.cloudflare-cache - Clears Cloudflare's cache for one site or all sites
+es.config           - Opens the configuration file in Nano
+es.debug            - Displays debug information for EngineScript
+es.debugmode        - Turns debug mode on or off (pauses after each install and update step); on, off, or status
+es.help             - Displays EngineScript commands and locations
+es.images           - Losslessly compress all images in the WordPress /uploads directory (server-wide)
+es.info             - Displays server information
+es.install          - Runs the main EngineScript install script
+es.menu             - EngineScript menu
+es.permissions      - Resets the permissions of all files in the WordPress directory (server-wide)
+es.restart          - Restarts Nginx and PHP-FPM (starts Redis if it is down)
+es.sites            - Lists all WordPress sites installed on the server
+es.update           - Updates EngineScript
+es.variables        - Opens the variable file in Nano. This file resets when EngineScript is updated
 
 ${BOLD}EngineScript Locations:${NORMAL}
 -----------------------

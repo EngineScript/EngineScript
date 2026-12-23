@@ -49,6 +49,7 @@ install_shell_command() {
 COMMAND_DIR=/usr/local/sbin install_exec_command "enginescript" "/usr/local/bin/enginescript/scripts/menu/enginescript-menu.sh"
 install_exec_command "es.backup" "/usr/local/bin/enginescript/scripts/functions/alias/alias-backup.sh"
 install_exec_command "es.cache" "/usr/local/bin/enginescript/scripts/functions/alias/alias-cache.sh"
+install_exec_command "es.cloudflare-cache" "/usr/local/bin/enginescript/scripts/functions/alias/alias-cloudflare-cache.sh"
 install_exec_command "es.config" "nano" "/home/EngineScript/enginescript-install-options.txt"
 install_exec_command "es.debug" "/usr/local/bin/enginescript/scripts/functions/alias/alias-debug.sh"
 install_exec_command "es.debugmode" "/usr/local/bin/enginescript/scripts/functions/alias/alias-debug-mode.sh"
