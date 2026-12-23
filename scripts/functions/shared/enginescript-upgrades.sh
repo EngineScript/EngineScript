@@ -1126,7 +1126,7 @@ function migrate_php_upload_progress() {
 # others move to free numbers, which only empties their object cache.
 function migrate_redis_databases() {
     local count number wp_config failures=0
-    local -a moves=()
+    local -a moves=() old_keys=()
     local -A taken=()
 
     [[ -f "${ES_REDIS_CONF:-/etc/redis/redis.conf}" ]] || return 0
@@ -1149,9 +1149,73 @@ function migrate_redis_databases() {
 
     for wp_config in "${moves[@]}"; do
         echo "Moving a site that shared its Redis database (or used one out of range) to a free one:"
+        old_keys+=("$(get_site_redis_keys "${wp_config}")")
         assign_site_redis_database "${wp_config}" || failures=1
     done
+    if [[ "${#moves[@]}" -gt 0 ]]; then
+        clear_moved_redis_keys "${old_keys[@]}"
+    fi
     return "${failures}"
+}
+
+# Existing servers: every site on its own Redis key prefix. Earlier versions used the first five
+# letters of the domain, which example.com and example.org share. A prefix that is missing,
+# empty, or shared is replaced; the first site (in directory order) keeps a shared one. The
+# database numbers are checked first, because sites without a number count as using database 0.
+# A changed prefix only empties that site's object cache.
+function migrate_redis_prefixes() {
+    local wp_config domain prefix seen=$'\n' failures=0
+    local -a moves=() cleared_keys=()
+
+    [[ -f "${ES_REDIS_CONF:-/etc/redis/redis.conf}" ]] || return 0
+    migrate_redis_databases || failures=1
+
+    for wp_config in "${ES_SITES_ROOT:-/var/www/sites}"/*/html/wp-config.php; do
+        [[ -f "${wp_config}" ]] || continue
+        prefix="$(get_site_redis_prefix "${wp_config}")"
+        if [[ -z "${prefix//[[:space:]]/}" || "${prefix}" == "SEDREDISPREFIX" || "${seen}" == *$'\n'"${prefix}"$'\n'* ]]; then
+            moves+=("${wp_config}")
+        else
+            seen+="${prefix}"$'\n'
+        fi
+    done
+
+    for wp_config in "${moves[@]}"; do
+        domain="${wp_config%/html/wp-config.php}"
+        domain="${domain##*/}"
+        if ! prefix="$(new_site_redis_prefix "${domain}" "${wp_config}")"; then
+            failures=1
+            continue
+        fi
+        cleared_keys+=("$(get_site_redis_keys "${wp_config}")")
+        set_site_redis_constant "${wp_config}" WP_REDIS_PREFIX "'${prefix}'"
+        if [[ "$(get_site_redis_prefix "${wp_config}")" != "${prefix}" ]]; then
+            echo "Error: Could not set WP_REDIS_PREFIX in ${wp_config}. Give the site a prefix no other site uses." >&2
+            failures=1
+            continue
+        fi
+        cleared_keys+=("$(get_site_redis_keys "${wp_config}")")
+        echo "Redis key prefix ${prefix}: ${domain} (it had none, or shared one with another site)"
+    done
+    if [[ "${#moves[@]}" -gt 0 ]]; then
+        clear_moved_redis_keys "${cleared_keys[@]}"
+    fi
+    return "${failures}"
+}
+
+# After sites moved to another Redis database or key prefix: PHP-FPM reloads, so no process goes
+# on with the old wp-config.php from OPcache, and the keys given are deleted. Sites that shared
+# them may have put each other's values there.
+# Usage: clear_moved_redis_keys "<number> <start of the key names>"... (get_site_redis_keys)
+function clear_moved_redis_keys() {
+    local entry
+    if systemctl is-active --quiet "php${PHP_VER}-fpm"; then
+        systemctl reload "php${PHP_VER}-fpm"
+    fi
+    for entry in "$@"; do
+        [[ -n "${entry}" ]] && delete_redis_keys "${entry%% *}" "${entry#* }"
+    done
+    return 0
 }
 
 # Existing servers: FLUSHDB and FLUSHALL (the Redis Object Cache plugin's and the control panel's

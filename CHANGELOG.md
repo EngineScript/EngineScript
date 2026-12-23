@@ -4,6 +4,15 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-23
+
+### 🐛 FIXES
+
+- **Every site now has its own Redis key prefix, and it is checked:** each site already had its own Redis database number. The key prefix (`WP_REDIS_PREFIX`) is the second safeguard: when two sites share both, one can read the other's cached settings, and visitors can be sent to the other domain. Sites created before March 2026 used the first five letters of their domain as the prefix, so `example.com` and `example.org` had the same one.
+  - Create Domain, Import Domain, and staging copies compare the new site's prefix with every other site's, and pick another when it is taken.
+  - The next EngineScript update gives a new prefix to each site whose prefix is shared, empty, or missing; the first site keeps a shared one. A site that gets a new prefix starts with an empty object cache. The other sites' caches are not touched.
+  - A site whose `wp-config.php` sets no `WP_REDIS_DATABASE` uses database 0, and now counts as using it, so no other site is given that number. The update also moves a site that already shares it.
+
 ## 2026-12-22
 
 ### 🔒 SECURITY

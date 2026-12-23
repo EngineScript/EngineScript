@@ -80,6 +80,7 @@ ONE_TIME_UPGRADES=(
   "migrate_nginx_admin_real_ip|Nginx: the admin subdomains log and check the visitor's address, not Cloudflare's"
   "migrate_nginx_cache_inactive|Nginx: cached pages nobody asks for are kept 9 hours, so form tokens in them still work"
   "migrate_nginx_oom_policy|Nginx: keeps running when the kernel stops a worker for lack of memory"
+  "migrate_redis_prefixes|Redis: every site on its own key prefix, so two sites never mix up their caches"
 )
 
 RECORD_ALL=0

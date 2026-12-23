@@ -619,7 +619,7 @@ sed -i \
     "${WP_CONFIG_DRAFT}" # Use original prefix and extracted DB Charset
 
 # Configure Redis for WordPress
-configure_redis "${SITE_URL}" "${WP_CONFIG_DRAFT}"
+configure_redis "${SITE_URL}" "${WP_CONFIG_DRAFT}" || die "Could not set the site's Redis key prefix."
 
 # WP Salt Creation (Generate new salts)
 fetch_wp_salts "${WP_CONFIG_DRAFT}"

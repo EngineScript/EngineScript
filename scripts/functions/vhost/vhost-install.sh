@@ -272,7 +272,7 @@ if [[ "${INSTALL_WORDPRESS}" == "1" ]]; then
     -e "s|SEDPREFIX|${PREFIX}|g" -e "s|SEDURL|${DOMAIN}|g" "${WP_CONFIG_DRAFT}"
 
   # Configure Redis for WordPress
-  configure_redis "${DOMAIN}" "${WP_CONFIG_DRAFT}"
+  configure_redis "${DOMAIN}" "${WP_CONFIG_DRAFT}" || die "Could not set the site's Redis key prefix."
 
   # WP Salt Creation
   fetch_wp_salts "${WP_CONFIG_DRAFT}"
