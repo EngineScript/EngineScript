@@ -77,6 +77,7 @@ jobs:
           - install-state
           - key-exchange
           - mariadb-repository
+          - network-queue
           - nginx-unsafe-files
           - notices
           - one-time-upgrades

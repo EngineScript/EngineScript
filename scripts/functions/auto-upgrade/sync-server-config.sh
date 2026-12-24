@@ -48,6 +48,7 @@ print_last_errors
 
 # Kernel settings: the audited sysctl file, applied live (a reboot completes the rest)
 install_enginescript_sysctl 2>> "${ES_STEP_ERROR_LOG}" || failed=1
+install_enginescript_network_queue 2>> "${ES_STEP_ERROR_LOG}" || failed=1
 print_last_errors
 
 # The systemd journal (capped at 500 MB), fail2ban's settings, and the login message. journald

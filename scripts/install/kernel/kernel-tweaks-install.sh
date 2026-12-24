@@ -17,6 +17,9 @@ source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh 
 # Kernel Tweaks
 install_enginescript_sysctl
 
+# The fq queue for network cards that started before the kernel settings were applied
+install_enginescript_network_queue
+
 # The systemd journal, capped at 500 MB
 install_enginescript_journald
 
