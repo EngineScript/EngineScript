@@ -2622,6 +2622,20 @@ function install_enginescript_sysctl() {
     sysctl --system > /dev/null 2>> "${ES_STEP_ERROR_LOG}" || true
 }
 
+# Install and start network-queue.service, which gives the kernel's default queue (fq, set in
+# 60-enginescript.conf) to network cards that started before the setting was applied. Call it after
+# install_enginescript_sysctl. A card that refuses the queue keeps working with the one it has, so
+# that is only a warning.
+function install_enginescript_network_queue() {
+    local unit=/etc/systemd/system/network-queue.service
+    cp -f /usr/local/bin/enginescript/config/etc/systemd/system/network-queue.service "${unit}" || return 1
+    chown root:root "${unit}"
+    chmod 644 "${unit}"
+    systemctl daemon-reload || return 1
+    systemctl enable --quiet network-queue || return 1
+    systemctl restart network-queue || echo "Warning: the network queue could not be set. See: journalctl -u network-queue" >&2
+}
+
 # UFW applies its own sysctl file whenever it starts or reloads, and that file turns log_martians
 # off. Turn it on there too, as in 60-enginescript.conf. ES_UFW_SYSCTL overrides the file (for tests).
 function keep_ufw_log_martians() {

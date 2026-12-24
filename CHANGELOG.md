@@ -10,6 +10,14 @@ Changes are organized by date, with the most recent changes listed first.
 
 - **The update menu no longer stops to ask about `php.ini`:** when a PHP update came with a changed `php.ini`, `es.menu` > Update Software asked whether to replace yours. It now keeps EngineScript's `php.ini` without asking, as it already did for `redis.conf`. If you run `apt upgrade` yourself, you are still asked: keep the version that is installed.
 
+### ⚡ PERFORMANCE
+
+- **The `fq` network queue is now used on Ubuntu 26.04:** EngineScript sets it to work with BBR, but 26.04 starts the network card before that setting is read, so the card kept Ubuntu's own queue. A small service, `network-queue`, now switches the card at each start, and the EngineScript update switches it at once, without a restart. In our tests a server with one fully loaded CPU sent 5 to 24% more pages per second; at normal traffic you will not notice a difference. A queue you have set yourself is left alone.
+
+### 🔄 CHANGED
+
+- **Source address checks are loose on every server (`rp_filter = 2`, Ubuntu's own default):** EngineScript asked for the strict mode, but Ubuntu 26.04 ran the loose one anyway. Strict mode can drop valid traffic on a server with a VPN or two internet connections, and blocks more only when the server also has a private network. The EngineScript update applies it.
+
 ## 2026-12-23
 
 ### ✨ NEW

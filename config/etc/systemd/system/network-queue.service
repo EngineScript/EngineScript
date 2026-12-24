@@ -1,0 +1,13 @@
+[Unit]
+Description=Give network cards the kernel's default queue (net.core.default_qdisc)
+Documentation=https://github.com/EngineScript/EngineScript
+# A card that starts later gets the default queue from the kernel
+After=systemd-sysctl.service network.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/local/bin/enginescript/scripts/functions/network-queue.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
