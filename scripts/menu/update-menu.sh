@@ -143,7 +143,7 @@ while true
           ;;
         "Update Ubuntu Distribution (apt-get dist-upgrade)")
           # Keep EngineScript's configuration files (see enginescript-apt-update.sh)
-          apt-get dist-upgrade -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
+          UCF_FORCE_CONFFOLD=1 apt-get dist-upgrade -o Dpkg::Options::=--force-confold
           break
           ;;
         "Update Ubuntu Software (apt-get upgrade)")

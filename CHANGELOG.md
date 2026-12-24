@@ -4,6 +4,12 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-24
+
+### 🐛 FIXES
+
+- **The update menu no longer stops to ask about `php.ini`:** when a PHP update came with a changed `php.ini`, `es.menu` > Update Software asked whether to replace yours. It now keeps EngineScript's `php.ini` without asking, as it already did for `redis.conf`. If you run `apt upgrade` yourself, you are still asked: keep the version that is installed.
+
 ## 2026-12-23
 
 ### ✨ NEW
