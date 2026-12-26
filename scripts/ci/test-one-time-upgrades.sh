@@ -1779,6 +1779,54 @@ check "a server without the file is fine" "${RUN}" "0"
 unset -f nginx systemctl old_static_files run_css_js_upgrade
 unset ES_NGINX_GLOBALS
 
+echo "migrate_nginx_page_aio"
+export ES_NGINX_GLOBALS="${WORK}/page-aio"
+AIO_TEMPLATE="${REPO_ROOT}/config/etc/nginx/globals/php-fpm.conf"
+AIO_CONF="${ES_NGINX_GLOBALS}/php-fpm.conf"
+mkdir -p "${ES_NGINX_GLOBALS}"
+nginx() { return "${NGINX_T}"; }
+systemctl() {
+  if [[ "$1" == "reload" ]]; then RELOADS=$((RELOADS + 1)); fi
+}
+# php-fpm.conf as it was before 2026-12-26
+old_page_aio() {
+  RELOADS=0 NGINX_T=0
+  sed -e '/^# Read cached pages directly/,/^$/d' "${AIO_TEMPLATE}" > "${AIO_CONF}"
+}
+run_page_aio() {
+  if migrate_nginx_page_aio > /dev/null 2>&1; then RUN=0; else RUN=1; fi
+}
+aio_same() { if cmp -s "${AIO_CONF}" "$1"; then echo same; else echo different; fi; }
+check "the template turns asynchronous reads off once" "$(grep -c '^aio off;$' "${AIO_TEMPLATE}")" "1"
+old_page_aio
+cp "${AIO_CONF}" "${WORK}/php-fpm.before"
+check "the old file does not" "$(grep -c 'aio' "${AIO_CONF}")" "0"
+run_page_aio
+check "it runs, and Nginx reloads" "${RUN}:${RELOADS}" "0:1"
+check "the file is then the same as the template" "$(aio_same "${AIO_TEMPLATE}")" "same"
+run_page_aio
+check "running it again changes nothing" "${RUN}:${RELOADS}:$(aio_same "${AIO_TEMPLATE}")" "0:1:same"
+check "no backup file is left" "$(find "${ES_NGINX_GLOBALS}" -type f | wc -l | tr -d ' ')" "1"
+old_page_aio
+NGINX_T=1
+run_page_aio
+check "a failed nginx -t puts the file back, without a reload" "${RUN}:${RELOADS}:$(aio_same "${WORK}/php-fpm.before")" "1:0:same"
+old_page_aio
+echo "aio threads;" >> "${AIO_CONF}"
+cp "${AIO_CONF}" "${WORK}/php-fpm.before"
+run_page_aio
+check "an owner's own aio line stays, without a reload" "${RUN}:${RELOADS}:$(aio_same "${WORK}/php-fpm.before")" "0:0:same"
+old_page_aio
+sed -i 's/^fastcgi_cache EngineScriptWP;$/fastcgi_cache MyCache;/' "${AIO_CONF}"
+cp "${AIO_CONF}" "${WORK}/php-fpm.before"
+run_page_aio
+check "a file without EngineScript's cache line is left alone, with an error" "${RUN}:${RELOADS}:$(aio_same "${WORK}/php-fpm.before")" "1:0:same"
+rm -rf "${ES_NGINX_GLOBALS}" "${WORK}/php-fpm.before"
+run_page_aio
+check "a server without the file is fine" "${RUN}" "0"
+unset -f nginx systemctl old_page_aio run_page_aio aio_same
+unset ES_NGINX_GLOBALS
+
 echo "keep_ufw_log_martians"
 export ES_UFW_SYSCTL="${WORK}/ufw-sysctl.conf"
 printf '%s\n' '# Martians' 'net/ipv4/icmp_echo_ignore_all=0' 'net/ipv4/conf/all/log_martians=0' 'net/ipv4/conf/default/log_martians=0' > "${ES_UFW_SYSCTL}"

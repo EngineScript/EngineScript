@@ -82,6 +82,7 @@ ONE_TIME_UPGRADES=(
   "migrate_nginx_oom_policy|Nginx: keeps running when the kernel stops a worker for lack of memory"
   "migrate_redis_prefixes|Redis: every site on its own key prefix, so two sites never mix up their caches"
   "migrate_nginx_css_js_file_cache|Nginx: a CSS or JavaScript file that an update replaced is served at once"
+  "migrate_nginx_page_aio|Nginx: cached pages are read directly, with less CPU time"
 )
 
 RECORD_ALL=0

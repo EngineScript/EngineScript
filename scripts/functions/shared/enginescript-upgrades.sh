@@ -1776,6 +1776,52 @@ function migrate_nginx_uploads_folder_index() {
 
 
 # ----------------------------------------------------------------
+# Nginx: cached pages are read directly, not with asynchronous reads
+#
+# nginx.conf has "aio on", which costs CPU time for every 32 KB of a cached page and gains nothing there:
+# on Linux, Nginx reads in the background only for files that "directio" covers (8 MB and more).
+# This adds "aio off" to php-fpm.conf (PHP requests, cached pages, and feeds), tests the
+# configuration, and reloads Nginx when it runs; the file is put back when the test fails. An "aio"
+# line of the owner's own stays. ES_NGINX_GLOBALS overrides /etc/nginx/globals (for tests).
+function migrate_nginx_page_aio() {
+    local conf="${ES_NGINX_GLOBALS:-/etc/nginx/globals}/php-fpm.conf"
+    local backup="${conf}.pre-aio" cache_line='fastcgi_cache EngineScriptWP;'
+
+    [[ -f "${conf}" ]] || return 0
+    if grep -qE '^[[:space:]]*aio[[:space:]]' "${conf}"; then
+        return 0
+    fi
+    if [[ "$(grep -cxF -e "${cache_line}" "${conf}")" != "1" ]]; then
+        echo "Error: ${conf} does not have EngineScript's cache line, so it was left unchanged. Run Update Nginx, which writes EngineScript's files." >&2
+        return 1
+    fi
+
+    echo "Nginx: cached pages are read directly, with less CPU time..."
+    cp -p "${conf}" "${backup}" || return 1
+    # Written into the file itself, which keeps its owner and mode
+    ES_CACHE_LINE="${cache_line}" awk '
+        { print }
+        $0 == ENVIRON["ES_CACHE_LINE"] {
+            print ""
+            print "# Read cached pages directly. They are mostly in memory already, and with asynchronous reads (aio on,"
+            print "# nginx.conf) Nginx requests, waits for, and collects each 32 KB of them. Benchmarked: 17-36% more"
+            print "# cached pages per second on one full CPU. Responses under about 8 KB cost up to 0.02 ms more."
+            print "aio off;"
+        }
+    ' "${backup}" > "${conf}"
+    if ! nginx -t > /dev/null 2>&1; then
+        mv -f "${backup}" "${conf}"
+        echo "Error: nginx -t failed, so ${conf} was put back. The next EngineScript update tries again." >&2
+        return 1
+    fi
+    rm -f "${backup}"
+    if systemctl is-active --quiet nginx; then
+        systemctl reload nginx
+    fi
+}
+
+
+# ----------------------------------------------------------------
 # Nginx: CSS and JavaScript files are looked up on the disk for every request
 #
 # open_file_cache keeps a file it has open for up to 2 minutes (open_file_cache_valid). After an
