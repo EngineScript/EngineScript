@@ -8,7 +8,7 @@ Changes are organized by date, with the most recent changes listed first.
 
 ### ⚡ PERFORMANCE
 
-- **Cached pages take less CPU time to send:** Nginx read each cached page in 32 KB pieces with asynchronous reads, which help with large files on a disk but only add work for a page that is already in memory. It now reads them directly (`aio off` in `/etc/nginx/globals/php-fpm.conf`). In our tests, a server with one fully loaded CPU sent 17 to 36% more cached pages per second. At normal traffic you will not notice a difference. Images, CSS, JavaScript, and downloads are sent as before. The EngineScript update adds the setting once, and leaves an `aio` line of your own alone.
+- **Cached pages take less CPU time to send:** Nginx read each cached page in 32 KB pieces with asynchronous reads, which help with large files on a disk but only add work for a page that Linux usually already has in RAM. It now reads them directly (`aio off` in `/etc/nginx/globals/php-fpm.conf`). In our tests, a server with one fully loaded CPU sent 17 to 36% more cached pages per second. At normal traffic you will not notice a difference. Images, CSS, JavaScript, and downloads are sent as before. The EngineScript update adds the setting once, and leaves an `aio` line of your own alone.
 
 ## 2026-12-24
 

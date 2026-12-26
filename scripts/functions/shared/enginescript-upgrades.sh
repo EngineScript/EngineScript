@@ -1803,8 +1803,9 @@ function migrate_nginx_page_aio() {
         { print }
         $0 == ENVIRON["ES_CACHE_LINE"] {
             print ""
-            print "# Read cached pages directly. They are mostly in memory already, and with asynchronous reads (aio on,"
-            print "# nginx.conf) Nginx requests, waits for, and collects each 32 KB of them. Benchmarked: 17-36% more"
+            print "# Read cached pages directly. The cache is on the disk (/var/cache/nginx), but Linux keeps files that"
+            print "# were read recently in free RAM, so most reads do not wait for the disk. With asynchronous reads (aio"
+            print "# on, nginx.conf) Nginx still requests, waits for, and collects each 32 KB. Benchmarked: 17-36% more"
             print "# cached pages per second on one full CPU. Responses under about 8 KB cost up to 0.02 ms more."
             print "aio off;"
         }
