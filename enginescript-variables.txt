@@ -41,7 +41,7 @@ NGINX_BUILD_REV="1"
 
 # EngineScript Plugins
 ES_SE_PLUGIN_VER="2.1.3"
-ES_SO_PLUGIN_VER="2.3.0"
+ES_SO_PLUGIN_VER="2.7.0"
 
 # Frontend Dependencies
 ES_DASHBOARD_VER="$(date +"%m.%d.%Y")"
