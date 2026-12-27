@@ -117,7 +117,7 @@ fi
 
 # Copy MariaDB Config
 systemctl stop mariadb.service
-cp -rf /usr/local/bin/enginescript/config/etc/mysql/my.cnf /etc/mysql/my.cnf
+cp -f /usr/local/bin/enginescript/config/etc/mysql/my.cnf /etc/mysql/my.cnf
 
 # Directories for secure_file_priv and tmpdir (my.cnf); MariaDB does not start without them
 install -d -o mysql -g mysql -m 750 /var/lib/mysql-files

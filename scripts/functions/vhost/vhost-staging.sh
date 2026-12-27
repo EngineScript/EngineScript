@@ -73,7 +73,7 @@ wp_staging() {
 # Usage: set_wp_config_string <wp-config.php> <constant> <value of letters, digits, and _ only>
 set_wp_config_string() {
   sed_in_place "$1" "s|^\([[:space:]]*define([[:space:]]*['\"]$2['\"][[:space:]]*,[[:space:]]*['\"]\)[^'\"]*\(['\"]\)|\1$3\2|"
-  read_as_www_data "$1" | grep -Eq "^[[:space:]]*define\([[:space:]]*['\"]$2['\"][[:space:]]*,[[:space:]]*['\"]$3['\"]"
+  grep -Eq "^[[:space:]]*define\([[:space:]]*['\"]$2['\"][[:space:]]*,[[:space:]]*['\"]$3['\"]" < <(read_as_www_data "$1")
 }
 
 
@@ -145,7 +145,7 @@ check_live_site() {
   LIVE_DB="$(read_credential "/home/EngineScript/mysql-credentials/${DOMAIN}.txt" DB)"
   validate_db_identifier "${LIVE_DB}" "${DOMAIN}" || die "No database name for ${DOMAIN} in /home/EngineScript/mysql-credentials/${DOMAIN}.txt."
   # The staging copy uses the live site's certificate, which must cover *.<domain>
-  openssl x509 -noout -ext subjectAltName -in "/etc/nginx/ssl/${DOMAIN}/fullchain.pem" 2> /dev/null | grep -qF "DNS:*.${DOMAIN}" \
+  grep -qF "DNS:*.${DOMAIN}" < <(openssl x509 -noout -ext subjectAltName -in "/etc/nginx/ssl/${DOMAIN}/fullchain.pem" 2> /dev/null) \
     || die "The certificate in /etc/nginx/ssl/${DOMAIN}/ does not cover *.${DOMAIN}; re-issue it first (Domain Configuration Tools)."
   [[ -f /etc/nginx/restricted-access/.htpasswd ]] \
     || die "There is no admin control panel password (/etc/nginx/restricted-access/.htpasswd), which the staging copy asks for."

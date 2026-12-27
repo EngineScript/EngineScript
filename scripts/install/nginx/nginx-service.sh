@@ -24,7 +24,7 @@ fi
 
 # Remove old Nginx service file and copy the new one
 rm -rf /usr/lib/systemd/system/nginx.service
-cp -rf /usr/local/bin/enginescript/config/etc/systemd/system/nginx.service /etc/systemd/system/nginx.service
+cp -f /usr/local/bin/enginescript/config/etc/systemd/system/nginx.service /etc/systemd/system/nginx.service
 chmod 644 /etc/systemd/system/nginx.service
 
 # Reload systemd and enable nginx

@@ -12,7 +12,7 @@ source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh 
 
 # Copy Sites List Template
 if [[ ! -f "/home/EngineScript/sites-list/sites.sh" ]]; then
-    cp -rf /usr/local/bin/enginescript/scripts/functions/cron/sites.sh /home/EngineScript/sites-list/sites.sh
+    cp -f /usr/local/bin/enginescript/scripts/functions/cron/sites.sh /home/EngineScript/sites-list/sites.sh
 fi
 
 #----------------------------------------------------------------------------------

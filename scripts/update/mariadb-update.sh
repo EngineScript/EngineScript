@@ -329,9 +329,9 @@ run_step "MariaDB Database Upgrade" mariadb-upgrade --force
 # Since MariaDB 12.3 the server packages no longer depend on Galera (cluster use installs
 # mariadb-server-galera). After a move from an older series, galera-4 and the packages only it
 # needed (pv, stunnel4) are left installed; apt removes what nothing depends on any more.
-if dpkg-query -W -f='${Status}' galera-4 2> /dev/null | grep -q 'ok installed' \
-  && ! dpkg-query -W -f='${Status}' mariadb-server-galera 2> /dev/null | grep -q 'ok installed' \
-  && apt-get -s autoremove 2> /dev/null | grep -q '^Remv galera-4 '; then
+if grep -q 'ok installed' < <(dpkg-query -W -f='${Status}' galera-4 2> /dev/null) \
+  && ! grep -q 'ok installed' < <(dpkg-query -W -f='${Status}' mariadb-server-galera 2> /dev/null) \
+  && grep -q '^Remv galera-4 ' < <(apt-get -s autoremove 2> /dev/null); then
   echo "Removing galera-4, which MariaDB ${TARGET_VER%.*} no longer uses..."
   DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y 2>> "${ES_STEP_ERROR_LOG}"
   print_last_errors
