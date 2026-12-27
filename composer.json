@@ -50,7 +50,8 @@
         "phpcompatibility/php-compatibility": "^9.3.5",
         "sirbrillig/phpcs-variable-analysis": "^3.0",
         "rector/rector": "^2.6",
-        "slevomat/coding-standard": "^8.22.1"
+        "slevomat/coding-standard": "^8.22.1",
+        "infection/infection": "^0.35.16"
     },
     "scripts": {
         "phpcs": "phpcs --standard=phpcs-extra.xml",
@@ -62,6 +63,14 @@
         "phpstan": "phpstan analyze --memory-limit=1G",
         "rector": "rector process --dry-run --no-progress-bar",
         "test": "phpunit --configuration phpunit.xml --testsuite unit --fail-on-empty-test-suite",
+        "mutation": [
+            "Composer\\Config::disableProcessTimeout",
+            "python .github/scripts/run-mutation-tests.py"
+        ],
+        "mutation:changed": [
+            "Composer\\Config::disableProcessTimeout",
+            "python .github/scripts/run-mutation-tests.py --changed"
+        ],
         "check-all": [
             "@phpcs",
             "@cs:check",
@@ -75,7 +84,8 @@
     },
     "config": {
         "allow-plugins": {
-            "dealerdirect/phpcodesniffer-composer-installer": true
+            "dealerdirect/phpcodesniffer-composer-installer": true,
+            "infection/extension-installer": false
         },
         "platform": {
             "php": "8.3.16"

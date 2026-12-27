@@ -1,0 +1,26 @@
+{
+  // Infection changes one piece of the shipped PHP at a time and runs the unit tests that cover it.
+  // A change that no test notices is printed: a mistake at that place would not be noticed either.
+  // Run it locally with "composer mutation:changed" (the lines that differ from the default
+  // branch) or "composer mutation" (everything), which use a container on purpose: changed code can
+  // write or delete at a wrong path. CI does not run it.
+  "$schema": "vendor/infection/infection/resources/schema.json",
+  "source": {
+    "directories": ["config/var/www/admin/control-panel"]
+  },
+  // Loads the panel's classes, which have no autoloader.
+  "bootstrap": "tests/bootstrap.php",
+  // The integration tests need an EngineScript server.
+  "testFrameworkOptions": "--testsuite=unit",
+  "timeout": 20,
+  "threads": 4,
+  "logs": {
+    "text": "coverage/infection.log",
+    "html": "coverage/infection.html"
+  },
+  "mutators": {
+    "@default": true,
+    // PHPStan and Psalm check the types.
+    "CastString": false
+  }
+}

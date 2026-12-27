@@ -41,7 +41,9 @@
 /phpcs.xml export-ignore
 /phpmd.xml export-ignore
 /phpstan.neon export-ignore
+/infection.json5 export-ignore
 /phpunit.xml export-ignore
+/stryker.config.json export-ignore
 /psalm.xml export-ignore
 /rector.php export-ignore
 /stylelint-browsers.json export-ignore

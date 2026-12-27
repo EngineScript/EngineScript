@@ -8,7 +8,7 @@ name: Control Panel
 # - the JavaScript tests (tests/js), with a no-test check and an intentionally failing control,
 #   and their coverage of the dashboard's modules, with minimums
 # - YAML, workflow, Python, Markdown, JavaScript, CSS, and HTML linting (yamllint, actionlint,
-#   zizmor, Ruff, mypy, markdownlint, ESLint, Stylelint, html-validate), with modern-JavaScript
+#   ShellCheck, zizmor, Ruff, mypy, markdownlint, ESLint, Stylelint, html-validate), with modern-JavaScript
 #   rules and checks against the supported browsers; the repository script tests and the
 #   deployment check
 # - unit test line coverage with a minimum, and the unit suite on every supported PHP version
@@ -896,11 +896,16 @@ jobs:
           yamllint -c .yamllint.yml "${YAML_FILES[@]}"
 
       # actionlint's ShellCheck pass is off: on the largest workflows it runs for a very long
-      # time, so the shell in run: blocks is not checked here
+      # time, so the step after it gives ShellCheck each run: script by itself
       - name: actionlint
         id: actionlint
         if: ${{ !cancelled() && steps.install_linters.outcome == 'success' }}
         run: actionlint -shellcheck=
+
+      - name: ShellCheck on the workflow scripts
+        id: shellcheck
+        if: ${{ !cancelled() && steps.install_linters.outcome == 'success' }}
+        run: python3 .github/scripts/check-workflow-shell.py
 
       - name: zizmor
         id: zizmor
@@ -928,6 +933,7 @@ jobs:
             deployment_surface=${{ steps.deployment_surface.outcome }}
             yamllint=${{ steps.yamllint.outcome }}
             actionlint=${{ steps.actionlint.outcome }}
+            shellcheck=${{ steps.shellcheck.outcome }}
             zizmor=${{ steps.zizmor.outcome }}
         run: |
           mkdir -p "$RUNNER_TEMP/es-diagnostics"
@@ -959,7 +965,7 @@ jobs:
         uses: JasonEtco/create-an-issue@1b14a70e4d8dc185e5cc76d3bec9eab20257b2c5  # v2.9.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FAILURE_STAGE: ${{ steps.checkout_code.outcome == 'failure' && 'checkout_code' || steps.setup_node.outcome == 'failure' && 'setup_node' || steps.install_npm_dependencies.outcome == 'failure' && 'install_npm_dependencies' || steps.setup_python.outcome == 'failure' && 'setup_python' || steps.install_linters.outcome == 'failure' && 'install_linters' || steps.eslint.outcome == 'failure' && 'eslint' || steps.stylelint.outcome == 'failure' && 'stylelint' || steps.html_validate.outcome == 'failure' && 'html_validate' || steps.markdownlint.outcome == 'failure' && 'markdownlint' || steps.ruff.outcome == 'failure' && 'ruff' || steps.mypy.outcome == 'failure' && 'mypy' || steps.script_tests.outcome == 'failure' && 'script_tests' || steps.deployment_surface.outcome == 'failure' && 'deployment_surface' || steps.yamllint.outcome == 'failure' && 'yamllint' || steps.actionlint.outcome == 'failure' && 'actionlint' || steps.zizmor.outcome == 'failure' && 'zizmor' || 'unknown_or_canceled' }}
+          FAILURE_STAGE: ${{ steps.checkout_code.outcome == 'failure' && 'checkout_code' || steps.setup_node.outcome == 'failure' && 'setup_node' || steps.install_npm_dependencies.outcome == 'failure' && 'install_npm_dependencies' || steps.setup_python.outcome == 'failure' && 'setup_python' || steps.install_linters.outcome == 'failure' && 'install_linters' || steps.eslint.outcome == 'failure' && 'eslint' || steps.stylelint.outcome == 'failure' && 'stylelint' || steps.html_validate.outcome == 'failure' && 'html_validate' || steps.markdownlint.outcome == 'failure' && 'markdownlint' || steps.ruff.outcome == 'failure' && 'ruff' || steps.mypy.outcome == 'failure' && 'mypy' || steps.script_tests.outcome == 'failure' && 'script_tests' || steps.deployment_surface.outcome == 'failure' && 'deployment_surface' || steps.yamllint.outcome == 'failure' && 'yamllint' || steps.actionlint.outcome == 'failure' && 'actionlint' || steps.shellcheck.outcome == 'failure' && 'shellcheck' || steps.zizmor.outcome == 'failure' && 'zizmor' || 'unknown_or_canceled' }}
           WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         with:
           filename: .github/ISSUE_TEMPLATE/lint-failure.md

@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
-import { loadPage, rendered, responses, settle } from "./helpers.mjs";
+import { BASE, loadPage, rendered, responses, settle } from "./helpers.mjs";
 
 let page = null;
 
@@ -226,6 +226,26 @@ describe("tools and caches", () => {
 
     assert.equal($("#filemanager-tool").classList.contains("tool-unavailable"), !status.available);
     assert.ok($("#filemanager-status .status-indicator"));
+  });
+
+  it("links the file manager only to an http or https address from the API", async () => {
+    const cases = [
+      ["/files/tinyfilemanager.php", `${BASE}/files/tinyfilemanager.php`],
+      ["https://files.example.test/", "https://files.example.test/"],
+      ["javascript:alert(1)", `${BASE}/tinyfilemanager/tinyfilemanager.php`],
+      ["data:text/html,<script>alert(1)</script>", `${BASE}/tinyfilemanager/tinyfilemanager.php`],
+      ["http://[", `${BASE}/tinyfilemanager/tinyfilemanager.php`],
+      [undefined, `${BASE}/tinyfilemanager/tinyfilemanager.php`]
+    ];
+    for (const [url, href] of cases) {
+      const body = JSON.stringify({ available: true, config_exists: true, version: "2.6", url });
+      await open({ api: { "GET /api/tools/filemanager/status": { status: 200, body } } });
+      await goTo("tools");
+
+      assert.match(text("#filemanager-status"), /Available, v2\.6/);
+      assert.equal($("#filemanager-tool").href, href, `for ${url}`);
+      page.close();
+    }
   });
 
   it("lists each cache's state", async () => {
