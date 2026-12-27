@@ -1,29 +1,18 @@
----
-name: Software Version Update
-about: Automated PR for software version updates
-title: 'chore: update software versions'
-labels: automated, dependencies
----
+<!-- Thanks for contributing to EngineScript! -->
 
-## Software Version Updates
+# What does this change, and why?
 
-### Changed Versions
+## Test environment
 
-<!-- List of version changes detected -->
+<!--
+If the change fixes an issue or depends on the server, paste the output of `es.debug` from the server you tested on.
+Remove passwords, tokens, domain names, and IP addresses first.
+-->
 
-### Version Diff
+## Before review
 
-```diff
-<!-- Version differences will be shown here -->
-```
+- [ ] I tested the change on Ubuntu 24.04 or 26.04, or said above why that is not needed.
+- [ ] I updated `CHANGELOG.md`, if server owners will notice the change.
+- [ ] The change contains no passwords, tokens, or other private data.
 
-### Verification Checklist
-
-- [ ] Version numbers are correctly formatted
-- [ ] Version numbers are stable releases (not beta/RC)
-- [ ] No syntax errors in variables file
-
-### Notes
-
-This is an automated pull request created by the software version checker workflow.
-Please verify these versions are stable releases before merging.
+<!-- Do not describe a security vulnerability here. Report it privately; SECURITY.md explains how. -->
