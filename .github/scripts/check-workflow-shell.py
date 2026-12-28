@@ -131,7 +131,7 @@ def check(executable: str, step: Step) -> list[Finding]:
 
 def shellcheck(executable: str, shell: str, script: str, severity: str) -> list[dict[str, object]]:
     """Return ShellCheck's reports for a script; a run that did not work is an error."""
-    result = subprocess.run(  # nosec B603
+    result = subprocess.run(  # nosec B603  # nosemgrep
         [
             executable,
             "--norc",

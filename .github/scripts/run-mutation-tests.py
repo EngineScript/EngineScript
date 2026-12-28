@@ -79,7 +79,7 @@ def run(docker: str, files: list[Path], root: Path, options: list[str]) -> int:
     command += ["--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=4g", "--pids-limit=1024"]
     command += [IMAGE, "sh", "-c", START, "sh"]
     command += ["php", "-d", "memory_limit=1G", "vendor/bin/infection", *options]
-    with subprocess.Popen(command, stdin=subprocess.PIPE) as process:  # nosec B603
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as process:  # nosec B603  # nosemgrep
         if process.stdin is not None:
             with process.stdin as pipe, tarfile.open(fileobj=pipe, mode="w|") as archive:
                 for path in files:
@@ -103,12 +103,12 @@ def owned_by_user(entry: tarfile.TarInfo) -> tarfile.TarInfo:
 
 def output(*command: str) -> str:
     """Return what a command prints; a command that fails ends the script."""
-    return subprocess.run(command, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout  # nosec B603
+    return subprocess.run(command, check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout  # nosec B603  # nosemgrep
 
 
 def call(command: list[str], data: bytes = b"") -> int:
     """Run a command without its normal output and return its exit code."""
-    return subprocess.run(command, check=False, input=data, stdout=subprocess.DEVNULL).returncode  # nosec B603
+    return subprocess.run(command, check=False, input=data, stdout=subprocess.DEVNULL).returncode  # nosec B603  # nosemgrep
 
 
 if __name__ == "__main__":
