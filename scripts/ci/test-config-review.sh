@@ -58,10 +58,10 @@ check_list() {
   local -a listed=("$@") in_template=() stale=()
   local name option
   for name in "${listed[@]}"; do
-    printf '%s\n' "${OPTIONS[@]}" | grep -qx "${name}" || stale+=("${name}")
+    grep -qx "${name}" < <(printf '%s\n' "${OPTIONS[@]}") || stale+=("${name}")
   done
   for option in "${OPTIONS[@]}"; do
-    printf '%s\n' "${listed[@]}" | grep -qx "${option}" && in_template+=("${option}")
+    grep -qx "${option}" < <(printf '%s\n' "${listed[@]}") && in_template+=("${option}")
   done
   if [[ "${#stale[@]}" -gt 0 ]]; then
     fail "${label} has names the template lacks: ${stale[*]}"

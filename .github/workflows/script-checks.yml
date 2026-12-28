@@ -16,6 +16,7 @@ name: Script Checks
       - '.github/scripts/update-readme-notices.sh'
       - 'scripts/**'
       - 'config/**'
+      - '.github/lint-requirements.txt'
       - '.github/workflows/script-checks.yml'
   pull_request:
     paths:
@@ -26,6 +27,7 @@ name: Script Checks
       - '.github/scripts/update-readme-notices.sh'
       - 'scripts/**'
       - 'config/**'
+      - '.github/lint-requirements.txt'
       - '.github/workflows/script-checks.yml'
   workflow_dispatch:
 
@@ -48,10 +50,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install ShellCheck
+      - name: Install the pinned ShellCheck
         run: |
-          command -v shellcheck > /dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
-          shellcheck --version
+          # The version .github/lint-requirements.txt pins, so that a new runner image does not
+          # bring new rules by itself. The runner's own version is older.
+          python3 -m venv "$RUNNER_TEMP/lint-venv"
+          grep '^shellcheck-py==' .github/lint-requirements.txt > "$RUNNER_TEMP/shellcheck.txt"
+          "$RUNNER_TEMP/lint-venv/bin/pip" install --disable-pip-version-check --quiet \
+            --requirement "$RUNNER_TEMP/shellcheck.txt"
+          echo "$RUNNER_TEMP/lint-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Show the ShellCheck version
+        run: shellcheck --version
 
       - name: Run ShellCheck (warnings and errors)
         run: |

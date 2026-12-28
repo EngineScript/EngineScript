@@ -30,7 +30,7 @@ if ! apt-cache policy redis-server | awk '/^ \*\*\* /{getline; print; exit}' | g
 fi
 
 # Copy Redis Config File
-cp -rf /usr/local/bin/enginescript/config/etc/redis/redis.conf /etc/redis/redis.conf
+cp -f /usr/local/bin/enginescript/config/etc/redis/redis.conf /etc/redis/redis.conf
 
 # Redis Tuning: maxmemory from the shared tuning plan (enginescript-tuning.sh). Redis runs
 # single-threaded (its default): a WordPress object cache's small requests over the local socket

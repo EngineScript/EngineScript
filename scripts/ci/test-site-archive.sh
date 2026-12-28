@@ -153,7 +153,7 @@ mkdir -p "${EXTRACT}"
 unzip -q "${OUT}" -d "${EXTRACT}"
 
 echo "What vhost-import.sh checks"
-if unzip -Z -1 "${OUT}" | grep -Eq '^/|(^|/)\.\.(/|$)'; then
+if grep -Eq '^/|(^|/)\.\.(/|$)' < <(unzip -Z -1 "${OUT}"); then
   fail "no entry is absolute or leaves the archive"
 else
   pass "no entry is absolute or leaves the archive"
@@ -260,17 +260,17 @@ holds "a recent one, which may be a build in progress, is kept" test -d "${WORK}
 echo "Reading a backup back (Backup Tools)"
 holds "a whole archive passes" site_archive_verify "${OUT}"
 REZIP="${WORK}/rezip"
-cp -r "${EXTRACT}" "${REZIP}"
+cp -R "${EXTRACT}" "${REZIP}"
 echo "CREATE TABLE cut short" | zstd -q > "${DUMP/#${EXTRACT}/${REZIP}}"
 (cd "${REZIP}" && zip -0 -r -q "${WORK}/cut-dump.zip" .)
 lacks "a dump without its last line fails" site_archive_verify "${WORK}/cut-dump.zip"
 rm -rf "${REZIP}"
-cp -r "${EXTRACT}" "${REZIP}"
+cp -R "${EXTRACT}" "${REZIP}"
 head -c 20 "${FILES}" > "${FILES/#${EXTRACT}/${REZIP}}"
 (cd "${REZIP}" && zip -0 -r -q "${WORK}/cut-files.zip" .)
 lacks "a files archive cut short fails" site_archive_verify "${WORK}/cut-files.zip"
 rm -rf "${REZIP}"
-cp -r "${EXTRACT}" "${REZIP}"
+cp -R "${EXTRACT}" "${REZIP}"
 echo "format=something-else" > "${REZIP}/manifest.txt"
 (cd "${REZIP}" && zip -0 -r -q "${WORK}/other-format.zip" .)
 lacks "another format fails" site_archive_verify "${WORK}/other-format.zip"
@@ -293,7 +293,7 @@ rm -f "${WORK}/v1.zip"
 (cd "${V1}" && zip -0 -r -q "${WORK}/v1.zip" manifest.txt database files)
 lacks "a version 1 dump without its last line fails" site_archive_verify "${WORK}/v1.zip"
 rm -rf "${REZIP}"
-cp -r "${EXTRACT}" "${REZIP}"
+cp -R "${EXTRACT}" "${REZIP}"
 zstd -q -dc "${DUMP}" | gzip > "${REZIP}/database/second.sql.gz"
 (cd "${REZIP}" && zip -0 -r -q "${WORK}/two-dumps.zip" .)
 lacks "an archive with two dumps (one zstd, one gzip) fails" site_archive_verify "${WORK}/two-dumps.zip"

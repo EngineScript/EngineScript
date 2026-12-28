@@ -43,6 +43,6 @@ fi
 set_nginx_permissions
 
 # Logrotate - Nginx and Domains
-cp -rf /usr/local/bin/enginescript/config/etc/logrotate.d/nginx /etc/logrotate.d/nginx
-cp -rf /usr/local/bin/enginescript/config/etc/logrotate.d/domains /etc/logrotate.d/domains
+cp -f /usr/local/bin/enginescript/config/etc/logrotate.d/nginx /etc/logrotate.d/nginx
+cp -f /usr/local/bin/enginescript/config/etc/logrotate.d/domains /etc/logrotate.d/domains
 find /etc/logrotate.d -type f -print0 | xargs -0 chmod 0644

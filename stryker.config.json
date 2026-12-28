@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "_comment": "Changes one piece of the shipped JavaScript at a time and runs the tests; a change that no test notices is printed. Run it locally with \"npm run mutation\"; CI does not run it.",
+  "mutate": [
+    "config/var/www/admin/control-panel/dashboard.js",
+    "config/var/www/admin/control-panel/fontawesome-check.js",
+    "config/var/www/admin/control-panel/modules/*.js"
+  ],
+  "ignorePatterns": ["**", "!config/var/www/admin/control-panel/**", "!enginescript-variables.txt", "!package.json", "!tests/**"],
+  "testRunner": "tap",
+  "tap": {
+    "testFiles": ["tests/js/**/*.test.mjs"],
+    "nodeArgs": ["--test-reporter=tap", "-r", "{{hookFile}}", "{{testFile}}"]
+  },
+  "concurrency": 5,
+  "incremental": true,
+  "incrementalFile": "coverage/stryker-incremental.json",
+  "tempDirName": "coverage/stryker",
+  "cleanTempDir": "always",
+  "reporters": ["clear-text", "progress", "html"],
+  "clearTextReporter": { "allowColor": false },
+  "htmlReporter": { "fileName": "coverage/mutation-js.html" }
+}

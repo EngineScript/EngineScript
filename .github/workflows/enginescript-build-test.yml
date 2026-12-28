@@ -639,7 +639,7 @@ jobs:
           - **CI Environment**: GitHub Actions ${RUNNER_IMAGE}
 
           ## 📁 Log Files Generated
-          $(ls -la /tmp/ci-logs/ 2>/dev/null | grep -E '\.log$' | wc -l) log files created:
+          $(find /tmp/ci-logs -maxdepth 1 -name '*.log' 2>/dev/null | wc -l) log files created:
           $(ls -1 /tmp/ci-logs/*.log 2>/dev/null | sed 's/.*\//- /' || echo "- No log files found")
 
           ## 🔧 Nginx Build Details

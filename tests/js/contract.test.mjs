@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, it, mock } from "node:test";
 import { JSDOM } from "jsdom";
-import { loadPage, PANEL, rendered, responses, settle } from "./helpers.mjs";
+import { loadPage, PANEL_SOURCE, rendered, responses, settle } from "./helpers.mjs";
 
-const read = (file) => readFileSync(`${PANEL}${file}`, "utf8");
+const read = (file) => readFileSync(`${PANEL_SOURCE}${file}`, "utf8");
 const scripts = ["dashboard.js", "modules/api.js", "modules/state.js", "modules/utils.js", "fontawesome-check.js"].map((file) => read(file)).join("\n");
 const page = new JSDOM(read("index.html")).window.document;
 const router = read("classes/Router.php");
