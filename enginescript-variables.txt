@@ -40,7 +40,7 @@ AUTO_UPDATE_DELAY_DAYS=1
 NGINX_BUILD_REV="1"
 
 # EngineScript Plugins
-ES_SE_PLUGIN_VER="2.2.0"
+ES_SE_PLUGIN_VER="2.2.1"
 ES_SO_PLUGIN_VER="2.7.0"
 
 # Frontend Dependencies
