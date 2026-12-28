@@ -15,7 +15,7 @@ source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh 
 # Start Main Script
 
 # Disable Transparent Huge Pages
-cp -rf /usr/local/bin/enginescript/config/etc/systemd/system/disable-thp.service /etc/systemd/system/disable-thp.service
+cp -f /usr/local/bin/enginescript/config/etc/systemd/system/disable-thp.service /etc/systemd/system/disable-thp.service
 chmod 644 /etc/systemd/system/disable-thp.service
 systemctl daemon-reload
 systemctl enable --quiet disable-thp

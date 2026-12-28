@@ -38,7 +38,7 @@ enable_swap_on_boot() {
         return
     fi
     echo "Backing up /etc/fstab."
-    cp -rf /etc/fstab /etc/fstab.bak || {
+    cp -f /etc/fstab /etc/fstab.bak || {
         echo "Error: Failed to back up /etc/fstab."
     }
     echo "Enabling swap file on boot."

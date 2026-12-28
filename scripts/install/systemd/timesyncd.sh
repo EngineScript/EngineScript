@@ -24,7 +24,7 @@ else
   if ! dpkg-query -W -f='${Status}' systemd-timesyncd 2> /dev/null | grep -q 'ok installed'; then
     apt-get install -qy systemd-timesyncd
   fi
-  cp -rf /usr/local/bin/enginescript/config/etc/systemd/timesyncd.conf /etc/systemd/timesyncd.conf
+  cp -f /usr/local/bin/enginescript/config/etc/systemd/timesyncd.conf /etc/systemd/timesyncd.conf
   chmod 644 /etc/systemd/timesyncd.conf
   timedatectl set-ntp true
   systemctl restart systemd-timedated

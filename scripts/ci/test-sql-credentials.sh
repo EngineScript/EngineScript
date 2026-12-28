@@ -239,13 +239,13 @@ fi
 # --- Step 6: Verify in MariaDB ---
 echo ""
 echo "Step 6: Verify database and user in MariaDB"
-if sudo mariadb -e "SHOW DATABASES LIKE '${DB}';" | grep -q "${DB}"; then
+if grep -q "${DB}" < <(sudo mariadb -e "SHOW DATABASES LIKE '${DB}';"); then
   pass "Database '${DB}' exists in MariaDB"
 else
   fail "Database '${DB}' not found in MariaDB"
 fi
 
-if sudo mariadb -e "SELECT User FROM mysql.user WHERE User='${USR}';" | grep -q "${USR}"; then
+if grep -q "${USR}" < <(sudo mariadb -e "SELECT User FROM mysql.user WHERE User='${USR}';"); then
   pass "User '${USR}' exists in MariaDB"
 else
   fail "User '${USR}' not found in MariaDB"
@@ -346,13 +346,13 @@ fi
 # --- Step 6: Verify in MariaDB ---
 echo ""
 echo "Step 6: Verify database and user in MariaDB"
-if sudo mariadb -e "SHOW DATABASES LIKE '${DB}';" | grep -q "${DB}"; then
+if grep -q "${DB}" < <(sudo mariadb -e "SHOW DATABASES LIKE '${DB}';"); then
   pass "Database '${DB}' exists in MariaDB"
 else
   fail "Database '${DB}' not found in MariaDB"
 fi
 
-if sudo mariadb -e "SELECT User FROM mysql.user WHERE User='${USR}';" | grep -q "${USR}"; then
+if grep -q "${USR}" < <(sudo mariadb -e "SELECT User FROM mysql.user WHERE User='${USR}';"); then
   pass "User '${USR}' exists in MariaDB"
 else
   fail "User '${USR}' not found in MariaDB"
@@ -460,8 +460,8 @@ DB_CREDENTIALS_LIBRARY="${REPO_ROOT}/scripts/functions/shared/enginescript-db-cr
 # counts, no data), for the MariaDB Health Checks plugin. The backticks are MySQL's identifier
 # quotes, matched literally.
 # shellcheck disable=SC2016
-if grep -Ei 'GRANT[^;]*ON[[:space:]]+`?mysql`?\.' "${DB_CREDENTIALS_LIBRARY}" \
-  | grep -Eiv 'GRANT SELECT ON mysql\.table_stats TO' | grep -q .; then
+if grep -Eiqv 'GRANT SELECT ON mysql\.table_stats TO' \
+  < <(grep -Ei 'GRANT[^;]*ON[[:space:]]+`?mysql`?\.' "${DB_CREDENTIALS_LIBRARY}"); then
   fail "Site database users are granted privileges on the mysql system database beyond SELECT on mysql.table_stats"
 else
   pass "Site database users get privileges on their own database, and SELECT on mysql.table_stats only"

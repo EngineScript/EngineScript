@@ -268,7 +268,7 @@ function build_site_archive() (
 # Usage: site_archive_verify <archive .zip>
 function site_archive_verify() {
     local archive="$1" last db files
-    unzip -p "${archive}" manifest.txt 2> /dev/null | grep -Fxq "format=enginescript-site-archive" || return 1
+    grep -Fxq "format=enginescript-site-archive" < <(unzip -p "${archive}" manifest.txt 2> /dev/null) || return 1
     db="$(site_archive_entry "${archive}" database '\.sql\.(zst|gz)')" || return 1
     files="$(site_archive_entry "${archive}" files '\.tar\.(zst|gz)')" || return 1
     last="$(set -o pipefail; unzip -p "${archive}" "${db}" 2> /dev/null | es_decompress_stream "${db}" 2> /dev/null | tail -n 1)" || return 1

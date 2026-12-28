@@ -288,7 +288,7 @@ case "${MODE}" in
     backup_config
     ;;
   site)
-    if [[ -z "${2:-}" ]] || ! printf '%s\n' "${SITES[@]}" | grep -qxF -- "$2"; then
+    if [[ -z "${2:-}" ]] || ! grep -qxF -- "$2" < <(printf '%s\n' "${SITES[@]}"); then
       echo "Usage: $0 site <domain>, where <domain> is in /home/EngineScript/sites-list/sites.sh" >&2
       exit 2
     fi

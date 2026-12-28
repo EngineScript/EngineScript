@@ -11,11 +11,14 @@
     "lint:html": "html-validate \"config/var/www/admin/control-panel/**/*.html\"",
     "lint:js": "eslint --max-warnings 0 .",
     "lint:md": "markdownlint-cli2",
+    "mutation": "stryker run",
     "test": "node --test \"tests/js/**/*.test.mjs\"",
     "test:coverage": "c8 --check-coverage --lines 90 --branches 68 --functions 94 --reporter=text --reporter=lcovonly --include=config/var/www/admin/control-panel/dashboard.js --include=\"config/var/www/admin/control-panel/modules/*.js\" node --test \"tests/js/**/*.test.mjs\""
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@stryker-mutator/core": "10.2.0",
+    "@stryker-mutator/tap-runner": "10.2.0",
     "@stylistic/eslint-plugin": "6.1.0",
     "c8": "12.0.0",
     "eslint": "10.17.0",
@@ -39,6 +42,16 @@
     "test-exclude": {
       "glob": "14.0.9",
       "minimatch": "11.0.12"
+    },
+    "@stryker-mutator/core": {
+      "minimatch": "11.0.12"
+    },
+    "@stryker-mutator/tap-runner": {
+      "glob": "14.0.9",
+      "minimatch": "11.0.12"
+    },
+    "typed-rest-client": {
+      "qs": "6.17.2"
     }
   }
 }

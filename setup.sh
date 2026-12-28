@@ -258,7 +258,7 @@ dpkg-reconfigure tzdata
 dpkg-reconfigure unattended-upgrades
 
 # Set MOTD
-cp -rf /usr/local/bin/enginescript/config/etc/update-motd.d/99-enginescript /etc/update-motd.d/99-enginescript
+cp -f /usr/local/bin/enginescript/config/etc/update-motd.d/99-enginescript /etc/update-motd.d/99-enginescript
 chmod +x /etc/update-motd.d/99-enginescript
 chown root:root /etc/update-motd.d/99-enginescript
 dos2unix /etc/update-motd.d/99-enginescript
@@ -304,7 +304,7 @@ if [[ -f "/home/EngineScript/enginescript-install-options.txt" ]]; then
   clear
   echo -e "\n\nInitial setup is complete.\n\nProceed to: Step 2 - Edit Options File\n\nhttps://github.com/EngineScript/EngineScript#step-2---edit-options-file\n\n"
 else
-  cp -rf /usr/local/bin/enginescript/config/home/enginescript-install-options.txt /home/EngineScript/enginescript-install-options.txt
+  cp -f /usr/local/bin/enginescript/config/home/enginescript-install-options.txt /home/EngineScript/enginescript-install-options.txt
   clear
   echo -e "\n\nInitial setup is complete.\n\nProceed to: Step 2 - Edit Options File\n\nhttps://github.com/EngineScript/EngineScript#step-2---edit-options-file\n\n"
 fi

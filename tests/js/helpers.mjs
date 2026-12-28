@@ -24,8 +24,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { JSDOM, VirtualConsole, requestInterceptor } from "jsdom";
+import { originalFile, shareMutant } from "./mutation.mjs";
 
-export const PANEL = fileURLToPath(new URL("../../config/var/www/admin/control-panel/", import.meta.url));
+const PANEL_URL = new URL("../../config/var/www/admin/control-panel/", import.meta.url);
+
+/** The panel the pages load. When Stryker runs the tests, its scripts hold Stryker's changes. */
+const PANEL = fileURLToPath(PANEL_URL);
+
+/** The panel as the repository has it, for the tests that read its text. */
+export const PANEL_SOURCE = fileURLToPath(originalFile(PANEL_URL));
 
 // Gives the dashboard's module imports the version of the page load that imports them.
 register(new URL("panel-hooks.mjs", import.meta.url));
@@ -141,6 +148,7 @@ export async function loadPage({ api = {}, fetch: answer = null, fontAwesome = "
     virtualConsole
   });
   const { window } = dom;
+  shareMutant(window);
   for (const [key, value] of Object.entries(storage)) {
     window.localStorage.setItem(key, value);
   }
