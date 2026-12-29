@@ -67,6 +67,7 @@ wordpress-plugins:
 control-panel:
   - changed-files:
       - any-glob-to-any-file: config/var/www/admin/control-panel/**/*
+      - any-glob-to-any-file: control-panel-src/**/*
       - any-glob-to-any-file: scripts/install/admin-control-panel/**/*
       - any-glob-to-any-file: docs/api.md
 

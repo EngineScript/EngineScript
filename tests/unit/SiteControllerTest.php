@@ -82,10 +82,21 @@ final class SiteControllerTest extends EsTestCase
         $this->site('static.conf', "server {\n  server_name static.example;\n  root /var/www/static;\n}\n");
         $this->site('catchall.conf', "server {\n  server_name _;\n  # wordpress\n}\n");
         $this->site('nameless.conf', "server {\n  root /var/www/x;\n  # wordpress\n}\n");
-        $this->site('bad name!', "server { server_name bad.example; # wordpress\n}\n");
+        $this->site('bad name!.conf', "server { server_name bad.example; # wordpress\n}\n");
 
         $this->assertSame([], $this->sites());
         $this->assertNotSame([], array_filter($this->logLines(), static fn(string $line): bool => str_contains($line, 'Suspicious nginx config filename')));
+    }
+
+    public function testOnlyTheFilesThatNginxLoadsAreRead(): void
+    {
+        $config = "server {\n  server_name example.com;\n  # wordpress\n}\n";
+        foreach (['example.com.conf', 'example.com.conf.bak', 'example.com.conf~', 'example.com', '.example.com.conf'] as $name) {
+            $this->site($name, $config);
+        }
+
+        $this->assertSame(['example.com'], array_column($this->sites(), 'domain'));
+        $this->assertSame([], $this->logLines());
     }
 
     public function testNoSitesDirectoryMeansNoSites(): void

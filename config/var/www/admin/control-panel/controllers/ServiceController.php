@@ -64,11 +64,15 @@ final class ServiceController extends BaseController
     private function getServiceStatus(string $service): array
     {
         try {
-            $online = SystemCommand::getServiceState($service) === 'active';
+            $state = SystemCommand::getServiceState($service);
+            // No answer, for example within the time limit, does not mean that the service is stopped
+            if ($state === false) {
+                return $this->createErrorServiceStatus();
+            }
 
             return [
                 'version' => $this->getServiceVersion($service),
-                'online' => $online,
+                'online' => $state === 'active',
             ];
         } catch (\Throwable $e) {
             $this->securityLogger->write('Service status error', $e->getMessage());

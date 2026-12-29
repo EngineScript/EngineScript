@@ -83,7 +83,9 @@ updates:
       - dependency-type: "direct"
       - dependency-type: "indirect"
 
-  # Updates for npm dependencies (the JavaScript tests and the linters)
+  # Updates for npm dependencies (the control panel's packages, its build and tests, and the
+  # linters). An update that changes the built panel fails the lint job until the new build
+  # (npm run build) is committed to its branch.
   - package-ecosystem: "npm"
     directory: "/"
     target-branch: "master"
@@ -104,7 +106,7 @@ updates:
     # release is usually found and pulled first. Security updates are not delayed.
     cooldown:
       default-days: 7
-    # Group all of the development tooling together
+    # Group the packages that are built into the panel, and all of the development tooling
     groups:
       # Security fixes arrive in a pull request of their own, apart from the weekly
       # version updates. Needs Dependabot security updates on in the repository settings.
@@ -112,6 +114,8 @@ updates:
         applies-to: "security-updates"
         patterns:
           - "*"
+      panel-packages:
+        dependency-type: "production"
       dev-dependencies:
         dependency-type: "development"
     # Allow updates to all dependency types

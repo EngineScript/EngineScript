@@ -4,6 +4,23 @@ All notable changes to EngineScript will be documented in this file.
 
 Changes are organized by date, with the most recent changes listed first.
 
+## 2026-12-29
+
+### 🔄 CHANGED
+
+- **The admin control panel has a new design:** the dashboard was rebuilt with a clearer layout, light and dark themes, and pages that fit a phone screen without scrolling sideways. The pages, the keyboard shortcuts, and the login are the same. The EngineScript update installs it.
+  - The panel loads nothing from other sites any more: its icons and fonts now come from your own server instead of cdnjs.
+  - Each uptime monitor's name links to its address.
+  - A service that could not be checked shows "Unknown" instead of offline.
+  - Messages no longer cover each other, and data stays on the screen while it is refreshed.
+  - Reloading the panel keeps the page you were on, and the browser's Back button returns to the page before it.
+  - When only some caches could be cleared, the message names the ones that failed.
+  - The Sites page lists only the sites Nginx serves. A copy of a site's configuration in the same folder, such as `example.com.conf.bak`, no longer appears as a second site.
+  - The Tools page no longer links to phpMyAdmin on a server without it (`INSTALL_PHPMYADMIN=0`).
+  - A panel in a background tab stops refreshing, and catches up when you open the tab again.
+  - The panel asks browsers not to translate it, because a translated page can stop working when it refreshes.
+  - The clock in the header is gone: it showed your computer's time, not the server's.
+
 ## 2026-12-26
 
 ### ⚡ PERFORMANCE

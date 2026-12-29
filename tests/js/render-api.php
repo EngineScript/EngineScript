@@ -131,8 +131,9 @@ $out['uptime-empty'] = [
     'GET /api/monitoring/uptime' => esCapture(static fn() => $responder->success(esPrivate(UptimeController::class, 'calculateOverallStatus', []))),
     'GET /api/monitoring/uptime/monitors' => esCapture(static fn() => $responder->success(esPrivate(UptimeController::class, 'formatMonitors', []))),
 ];
+// Redis is stopped, and the check of MariaDB gets no answer
 $out['services-stopped'] = [
-    'GET /api/services/status' => esRoute('GET', '/services/status', ['systemctl is-active nginx.service' => 'active', 'nginx -v' => 'nginx version: nginx/1.29.3']),
+    'GET /api/services/status' => esRoute('GET', '/services/status', ['systemctl is-active nginx.service' => 'active', 'nginx -v' => 'nginx version: nginx/1.29.3', 'systemctl is-active redis-server.service' => 'inactive']),
 ];
 $out['no-sites'] = [
     'GET /api/sites' => esCapture(static fn() => $responder->success([])),

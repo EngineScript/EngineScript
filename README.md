@@ -251,7 +251,6 @@ EngineScript includes a web-based admin control panel at `https://admin.yourdoma
 |**Object Cache**|||
 |REDIS||<https://redis.io/>|
 |**Admin Control Panel**|||
-|Font Awesome|7.3.1|<https://github.com/FortAwesome/Font-Awesome>|
 |TinyFileManager|2.6|<https://github.com/prasathmani/tinyfilemanager>|
 |**Database Management**|||
 |ADMINER|||

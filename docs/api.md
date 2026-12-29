@@ -57,7 +57,7 @@ Obtain the token from [`GET /csrf-token`](#csrf-token). It is compared in consta
 
 Every response is JSON with `Cache-Control: no-store`: browsers and proxies keep no copy.
 
-Strings are sent as they are, not HTML-escaped: a monitor named `Pete's Shop & Café` arrives as exactly that. Insert values into a page as text (the dashboard uses `textContent`). Bytes that are not valid UTF-8 arrive as `U+FFFD`.
+Strings are sent as they are, not HTML-escaped: a monitor named `Pete's Shop & Café` arrives as exactly that. Insert values into a page as text (the dashboard's React code does). Bytes that are not valid UTF-8 arrive as `U+FFFD`.
 
 The server caches one thing: UptimeRobot's monitor list, shared by both uptime endpoints for 60 seconds in `/var/cache/enginescript/api/`. When UptimeRobot is configured, those two endpoints send `X-Cache: HIT` or `X-Cache: MISS`. Every other endpoint reads its data fresh on each request.
 
@@ -155,14 +155,15 @@ List the WordPress sites in Nginx's `/etc/nginx/sites-enabled`.
 ]
 ```
 
-A site is listed when its configuration file (any file but `default`) contains `wordpress` or `wp-`. `domain` is the first name of its first `server_name`. `wp_version` comes from the site's `wp-includes/version.php`, or is `Unknown`. `ssl_status` is `Enabled` when the configuration names an `ssl_certificate`, otherwise `Unknown`. A configuration file that resolves outside `sites-enabled`, or a `version.php` that resolves outside the site's root, is not read.
+A site is listed when its configuration file (`*.conf`, the files Nginx loads) contains `wordpress` or `wp-`. `domain` is the first name of its first `server_name`. `wp_version` comes from the site's `wp-includes/version.php`, or is `Unknown`. `ssl_status` is `Enabled` when the configuration names an `ssl_certificate`, otherwise `Unknown`. A configuration file that resolves outside `sites-enabled`, or a `version.php` that resolves outside the site's root, is not read.
 
 ---
 
 ### Tools Status
 
 Which optional admin tools are installed. The dashboard shows the Adminer card only when
-`adminer` is `true`; Adminer is installed only with `INSTALL_ADMINER=1`.
+`adminer` is `true` (`INSTALL_ADMINER=1`), and hides the phpMyAdmin card when `phpmyadmin` is
+`false` (`INSTALL_PHPMYADMIN=0`).
 
 | | |
 | --- | --- |
@@ -173,7 +174,8 @@ Which optional admin tools are installed. The dashboard shows the Adminer card o
 
 ```json
 {
-  "adminer": false
+  "adminer": false,
+  "phpmyadmin": true
 }
 ```
 

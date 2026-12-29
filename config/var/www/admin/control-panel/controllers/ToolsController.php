@@ -15,14 +15,16 @@ namespace EngineScript\Dashboard\API\Controllers;
 /**
  * Tools Controller
  *
- * Adminer is installed only with INSTALL_ADMINER=1 (off by default), so the dashboard shows
- * its card only when this says it is there.
+ * phpMyAdmin is installed with INSTALL_PHPMYADMIN=1 (on by default) and Adminer with
+ * INSTALL_ADMINER=1 (off by default), so the dashboard shows their cards by this answer.
  *
  * @psalm-api
  */
 final class ToolsController extends BaseController
 {
     private const string ADMINER_INDEX = '/var/www/admin/tools/adminer/index.php';
+
+    private const string PHPMYADMIN_INDEX = '/var/www/admin/tools/phpmyadmin/index.php';
 
     /**
      * Which optional tools are installed
@@ -36,6 +38,7 @@ final class ToolsController extends BaseController
     {
         $this->response->success([
             'adminer' => is_file(self::ADMINER_INDEX),
+            'phpmyadmin' => is_file(self::PHPMYADMIN_INDEX),
         ]);
     }
 }

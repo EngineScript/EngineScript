@@ -32,10 +32,11 @@ final class AccessTest extends IntegrationTestCase
         self::assertSame(200, $page['status']);
         self::assertStringContainsString('http-equiv="Content-Security-Policy"', $page['body']);
         self::assertStringNotContainsString('{ES_DASHBOARD_VER}', $page['body'], 'the installer substituted the version');
-        // The installer substitutes the stylesheet's URL; the comment that explains the placeholder keeps it.
-        $version = self::shell('source /usr/local/bin/enginescript/enginescript-variables.txt && printf %s "${FONTAWESOME_VER}"');
-        self::assertStringNotContainsString('font-awesome/{FONTAWESOME_VER}/', $page['body']);
-        self::assertStringContainsString("https://cdnjs.cloudflare.com/ajax/libs/font-awesome/{$version}/css/all.min.css", $page['body']);
+        self::assertStringNotContainsString('https://', $page['body'], 'the page loads nothing from another site');
+        foreach (['js', 'css'] as $type) {
+            self::assertSame(1, preg_match('#"(/assets/dashboard\.' . $type . '\?v=[^"{]+)"#', $page['body'], $asset), "the page loads the built {$type} file with the version");
+            self::assertSame(200, $this->http('GET', $asset[1])['status'], $asset[1]);
+        }
 
         self::assertSame(200, $this->http('GET', '/api/system/info')['status']);
     }

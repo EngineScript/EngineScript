@@ -4,21 +4,29 @@ This directory contains the EngineScript admin dashboard, served at `https://adm
 
 ## Files
 
-- `index.html` - Dashboard page
-- `dashboard.css` - Styles for the light and dark themes
-- `dashboard.js` - Dashboard script: pages, data loading, cache buttons, keyboard shortcuts
-- `fontawesome-check.js` - Shows a warning when the Font Awesome stylesheet from cdnjs does not load
-- `modules/` - API, state, and utility JavaScript modules
+- `index.html` - Dashboard page (built)
+- `assets/` - The dashboard's script, styles, fonts, and the licenses of the packages in them (built)
 - `api.php`, `classes/`, `controllers/` - The dashboard's PHP API
 - `favicon.png` - Dashboard favicon
+
+## Building
+
+`index.html` and `assets/` are built from `control-panel-src/` (React, shadcn components, and Sonner), so do not edit them here. The built files are in the repository, and a server only copies them: it needs no Node.js.
+
+```bash
+npm ci
+npm run build
+```
+
+Commit the built files together with the change to the source. The Control Panel workflow builds the dashboard again and fails when the files differ. `npm run dev` serves the source while you work on it, without the API.
 
 ## Features
 
 - **Pages**: Overview, Sites, System, and Tools, with light and dark themes
-- **Service status**: Nginx, PHP, MariaDB, and Redis, with their versions, refreshed every five minutes
+- **Service status**: Nginx, PHP, MariaDB, and Redis, with their versions, refreshed every five minutes while the panel is on the screen
 - **WordPress sites**: Each site's domain, WordPress version, and SSL status
 - **Uptime**: The UptimeRobot account's monitors, when an UptimeRobot API key is configured
-- **Admin tools**: Links to phpMyAdmin, Adminer (when installed), phpinfo, phpSysInfo, and Tiny File Manager
+- **Admin tools**: Links to phpMyAdmin and Adminer (each when installed), phpinfo, phpSysInfo, and Tiny File Manager
 - **Caches**: The state of Redis, the FastCGI cache, and OPcache, with buttons to clear each
 
 ## API
@@ -32,7 +40,7 @@ The dashboard reads its data from the API under `/api/`. Every endpoint, paramet
 - Nginx asks for HTTP basic authentication on every request to the admin site, before any PHP runs. There is one account: `ADMIN_CONTROL_PANEL_USERNAME` and `ADMIN_CONTROL_PANEL_PASSWORD` from the install options, stored as an APR1 hash in `/etc/nginx/restricted-access/.htpasswd`. Whoever has it can see everything in the dashboard, phpinfo, and phpSysInfo; there are no roles. phpMyAdmin and Tiny File Manager ask for their own login as well.
 - The one action that changes something, clearing caches, needs the session's CSRF token. The session cookie is `__Host-esp_session` (`Secure`, `HttpOnly`, `SameSite=Strict`).
 - The API counts 100 requests a minute per session. A client that does not send the session cookie back is not limited; only someone with the password can reach the API at all.
-- The page's Content Security Policy allows scripts only from the admin site itself, and styles and fonts also from cdnjs.cloudflare.com.
+- The page's Content Security Policy allows scripts, styles, fonts, and requests only from and to the admin site itself, and no inline scripts or styles.
 
 ### Data
 
@@ -55,9 +63,9 @@ Both API logs are `www-data` 644, because PHP writes them.
 
 | Component | Version | Kept current by |
 | --- | --- | --- |
-| Font Awesome (from cdnjs) | `FONTAWESOME_VER` in `enginescript-variables.txt` | A daily GitHub Actions check (`software-version-check.yml`) that offers new stable releases once cdnjs serves them; servers get the new version with `es.update` |
+| React, Base UI, Sonner, Lucide icons, and the IBM Plex fonts | `package.json`; built into `assets/` | Dependabot offers new releases weekly; servers get the new build with `es.update` |
 | UptimeRobot API v3 | External service | — |
-| Tiny File Manager, phpMyAdmin, phpSysInfo, Adminer | `enginescript-variables.txt` | The same daily check; phpMyAdmin is updated from `es.menu` > Update Software > Update Server Tools |
+| Tiny File Manager, phpMyAdmin, phpSysInfo, Adminer | `enginescript-variables.txt` | A daily GitHub Actions check (`software-version-check.yml`); phpMyAdmin is updated from `es.menu` > Update Software > Update Server Tools |
 
 ### Time limits
 

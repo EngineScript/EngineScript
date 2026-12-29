@@ -22,6 +22,12 @@ TOOLS_DIR = "config/var/www/admin/tools"
 # scripts/install/tools/frontend/admin-control-panel-install.sh.
 PANEL_FILES = {
     "api.php",
+    "assets/dashboard.css",
+    "assets/dashboard.js",
+    "assets/ibm-plex-mono-latin-400-normal.woff2",
+    "assets/ibm-plex-sans-latin-ext-wght-normal.woff2",
+    "assets/ibm-plex-sans-latin-wght-normal.woff2",
+    "assets/licenses.txt",
     "classes/ApiResponder.php",
     "classes/CommandRunner.php",
     "classes/Request.php",
@@ -41,14 +47,8 @@ PANEL_FILES = {
     "controllers/SystemController.php",
     "controllers/ToolsController.php",
     "controllers/UptimeController.php",
-    "dashboard.css",
-    "dashboard.js",
     "favicon.png",
-    "fontawesome-check.js",
     "index.html",
-    "modules/api.js",
-    "modules/state.js",
-    "modules/utils.js",
 }
 
 # Tracked beside the panel for the repository's readers; the install script removes them from the web root.
@@ -63,18 +63,14 @@ TOOLS_FILES = {
 # Tracked beside them for the repository's readers; no install script copies it.
 TOOLS_REPOSITORY_ONLY = {"README.md"}
 
+# Four characters or more in braces: the built dashboard.js has short names there ("{I}").
 # SED placeholders are glued to the text before them ("php-fpmSEDPHPVER"), so no word boundary is required.
-PLACEHOLDER_PATTERN = re.compile(r"\{[A-Z][A-Z0-9_]*\}|(?<![A-Z])SED[A-Z][A-Z0-9_]*")
+PLACEHOLDER_PATTERN = re.compile(r"\{[A-Z][A-Z0-9_]{3,}\}|(?<![A-Z])SED[A-Z][A-Z0-9_]*")
 
 # Every placeholder that may appear in a deployed file, and why it is there.
 ALLOWED_PLACEHOLDERS = {
     # Substituted by admin-control-panel-install.sh, which fails if any is left.
     (f"{PANEL_DIR}/index.html", "{ES_DASHBOARD_VER}"),
-    (f"{PANEL_DIR}/dashboard.js", "{ES_DASHBOARD_VER}"),
-    # Substituted in the Font Awesome CDN URL; the HTML comment that explains it keeps the name.
-    (f"{PANEL_DIR}/index.html", "{FONTAWESOME_VER}"),
-    # The script looks for the unsubstituted name to detect a failed substitution.
-    (f"{PANEL_DIR}/fontawesome-check.js", "{FONTAWESOME_VER}"),
     # Substituted by phpsysinfo-install.sh.
     (f"{TOOLS_DIR}/phpsysinfo/phpsysinfo.ini", "SEDPHPVER"),
 }

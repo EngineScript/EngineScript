@@ -60,8 +60,8 @@ final class RoutesTest extends IntegrationTestCase
     {
         $outside = '/etc/nginx/es-integration-outside.conf';
         $link = '/etc/nginx/sites-enabled/zz-es-integration-link.conf';
-        $notWordPress = '/etc/nginx/sites-enabled/zz-es-integration-static';
-        $escapeSite = '/etc/nginx/sites-enabled/zz-es-integration-escape';
+        $notWordPress = '/etc/nginx/sites-enabled/zz-es-integration-static.conf';
+        $escapeSite = '/etc/nginx/sites-enabled/zz-es-integration-escape.conf';
         $escapeRoot = '/var/www/sites/escape.test/html';
         file_put_contents($outside, "server { server_name outside.test; root /var/www/outside; } # wordpress\n");
         symlink($outside, $link);
@@ -89,7 +89,7 @@ final class RoutesTest extends IntegrationTestCase
 
     public function testToolsAndFileManagerReportWhatIsInstalled(): void
     {
-        self::assertSame(['adminer' => is_file('/var/www/admin/tools/adminer/index.php')], $this->http('GET', '/api/tools/status')['json']);
+        self::assertSame(['adminer' => is_file('/var/www/admin/tools/adminer/index.php'), 'phpmyadmin' => is_file('/var/www/admin/tools/phpmyadmin/index.php')], $this->http('GET', '/api/tools/status')['json']);
 
         $fileManager = $this->http('GET', '/api/tools/filemanager/status')['json'];
         self::assertSame(is_file('/var/www/admin/tools/tinyfilemanager/tinyfilemanager.php'), $fileManager['available']);
