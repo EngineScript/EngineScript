@@ -1,0 +1,130 @@
+/* EngineScript Admin Dashboard: the theme. The components' own styles are Tailwind classes. */
+@import "tailwindcss";
+@import "sonner/dist/styles.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* IBM Plex, served by the panel itself. The browser loads latin-ext only when a page needs it. */
+@font-face {
+  font-family: "IBM Plex Sans Variable";
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans Variable";
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+100-130, U+132-151, U+154-24F, U+1E00-1EFF, U+20A0-20AB, U+20AD-20CF;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+}
+
+:root {
+  --background: #f7f8f7;
+  --foreground: #17201d;
+  --card: #fff;
+  --popover: #fff;
+  --primary: #007d67;
+  --primary-foreground: #fff;
+  --secondary: oklch(97% 0 0deg);
+  --secondary-foreground: oklch(20.5% 0 0deg);
+  --muted: oklch(97% 0 0deg);
+  --muted-foreground: #5b6662;
+  --destructive: #b3261e;
+  --border: #dde3e0;
+  --input: oklch(92.2% 0 0deg);
+  --ring: #007d67;
+  --radius: 0.375rem;
+  --sidebar: #eef1ef;
+  --sidebar-accent: #d9e6e1;
+  --sidebar-accent-foreground: #00584a;
+
+  color-scheme: light;
+}
+
+.dark {
+  --background: #131816;
+  --foreground: #e9efec;
+  --card: #1a201e;
+  --popover: #202825;
+  --primary: #00d4aa;
+  --primary-foreground: #0c1412;
+  --secondary: #26302c;
+  --secondary-foreground: oklch(98.5% 0 0deg);
+  --muted: #26302c;
+  --muted-foreground: #9fada8;
+  --destructive: #ff7b72;
+  --border: #2c3733;
+  --input: oklch(100% 0 0deg / 15%);
+  --ring: #00d4aa;
+  --sidebar: #0f1311;
+  --sidebar-accent: #1c2925;
+  --sidebar-accent-foreground: #00d4aa;
+
+  color-scheme: dark;
+}
+
+/* Before the script has set the theme: no white page for someone whose system is dark */
+@media (prefers-color-scheme: dark) {
+  html:not(.light, .dark) {
+    --background: #131816;
+    --foreground: #e9efec;
+
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --font-sans: "IBM Plex Sans Variable", sans-serif;
+  --font-heading: var(--font-sans);
+  --font-mono: "IBM Plex Mono", monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--border);
+  --color-sidebar-ring: var(--ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+  }
+}

@@ -1,28 +1,53 @@
 {
   "name": "enginescript",
   "private": true,
-  "description": "Development tooling for the EngineScript admin control panel: tests for the dashboard scripts, and the JavaScript, CSS, HTML and Markdown linters.",
+  "description": "The EngineScript admin control panel's source packages, build, tests, and linters.",
   "license": "GPL-3.0-or-later",
   "engines": {
     "node": ">=22.22.2"
   },
   "scripts": {
-    "lint:css": "stylelint --config stylelint-browsers.json \"config/var/www/admin/control-panel/**/*.css\"",
-    "lint:html": "html-validate \"config/var/www/admin/control-panel/**/*.html\"",
+    "build": "vite build --config control-panel-src/vite.config.mts",
+    "dev": "vite --config control-panel-src/vite.config.mts",
+    "lint:css": "stylelint --config stylelint-browsers.json \"control-panel-src/**/*.css\"",
+    "lint:html": "html-validate \"control-panel-src/*.html\" \"config/var/www/admin/control-panel/**/*.html\"",
     "lint:js": "eslint --max-warnings 0 .",
     "lint:md": "markdownlint-cli2",
+    "lint:types": "tsc --project control-panel-src/tsconfig.json",
     "mutation": "stryker run",
-    "test": "node --test \"tests/js/**/*.test.mjs\"",
-    "test:coverage": "c8 --check-coverage --lines 90 --branches 68 --functions 94 --reporter=text --reporter=lcovonly --include=config/var/www/admin/control-panel/dashboard.js --include=\"config/var/www/admin/control-panel/modules/*.js\" node --test \"tests/js/**/*.test.mjs\""
+    "test": "vitest run --config control-panel-src/vite.config.mts",
+    "test:coverage": "vitest run --config control-panel-src/vite.config.mts --coverage"
+  },
+  "dependencies": {
+    "@base-ui/react": "1.10.0",
+    "@fontsource-variable/ibm-plex-sans": "5.3.1",
+    "@fontsource/ibm-plex-mono": "5.3.2",
+    "class-variance-authority": "0.7.1",
+    "cn": "0.5.2",
+    "lucide-react": "1.94.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sonner": "2.0.8"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@stryker-mutator/core": "10.2.0",
-    "@stryker-mutator/tap-runner": "10.2.0",
+    "@stryker-mutator/vitest-runner": "10.2.0",
     "@stylistic/eslint-plugin": "6.1.0",
-    "c8": "12.0.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@typescript-eslint/eslint-plugin": "8.76.0",
+    "@typescript-eslint/parser": "8.76.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.17.0",
     "eslint-plugin-compat": "7.0.2",
+    "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-unicorn": "81.0.2",
     "globals": "17.15.0",
     "html-validate": "11.29.0",
@@ -30,7 +55,11 @@
     "markdownlint-cli2": "0.24.2",
     "stylelint": "18.2.0",
     "stylelint-config-standard": "41.1.0",
-    "stylelint-no-unsupported-browser-features": "8.1.2"
+    "stylelint-no-unsupported-browser-features": "8.1.2",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
   },
   "browserslist": [
     "baseline widely available"
@@ -39,15 +68,7 @@
     "smol-toml": "1.9.1",
     "katex": "0.19.1",
     "re2js": "2.8.7",
-    "test-exclude": {
-      "glob": "14.0.9",
-      "minimatch": "11.0.12"
-    },
     "@stryker-mutator/core": {
-      "minimatch": "11.0.12"
-    },
-    "@stryker-mutator/tap-runner": {
-      "glob": "14.0.9",
       "minimatch": "11.0.12"
     },
     "typed-rest-client": {

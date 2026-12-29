@@ -38,15 +38,25 @@ final class ServiceAndCsrfControllerTest extends EsTestCase
         );
     }
 
-    public function testAStoppedOrUncheckableServiceIsOffline(): void
+    public function testOnlyAnActiveServiceIsOnline(): void
     {
-        $this->runner->answers = ['systemctl is-active nginx.service' => "activating\nextra"] + self::RUNNING;
-        unset($this->runner->answers['systemctl is-active redis-server.service']);
+        $this->runner->answers = ['systemctl is-active nginx.service' => "activating\nextra", 'systemctl is-active redis-server.service' => 'inactive'] + self::RUNNING;
         $result = $this->respond(fn() => $this->controller(ServiceController::class)->getStatus());
 
-        self::assertFalse($result['json']['nginx']['online'], 'only "active" counts');
-        self::assertFalse($result['json']['redis']['online'], 'a failed check');
+        self::assertSame(['version' => '1.29.3', 'online' => false], $result['json']['nginx']);
+        self::assertSame(['version' => '8.2.3', 'online' => false], $result['json']['redis']);
         self::assertTrue($result['json']['mysql']['online']);
+    }
+
+    public function testAServiceThatCannotBeCheckedIsAnErrorAndNotStopped(): void
+    {
+        $this->runner->answers = ['systemctl is-active redis-server.service' => ''] + self::RUNNING;
+        unset($this->runner->answers['systemctl is-active mariadb.service']);
+        $result = $this->respond(fn() => $this->controller(ServiceController::class)->getStatus());
+
+        self::assertSame(['version' => 'Error', 'online' => false], $result['json']['mysql'], 'no answer');
+        self::assertSame(['version' => 'Error', 'online' => false], $result['json']['redis'], 'an empty answer');
+        self::assertTrue($result['json']['nginx']['online']);
     }
 
     public function testAVersionThatCannotBeReadIsUnknown(): void

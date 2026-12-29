@@ -10,6 +10,8 @@
 # npm run lint:css runs stylelint-browsers.json, which adds stylelint-no-unsupported-browser-features.
 
 exclude_paths:
+  # The control panel's built files; their source is in control-panel-src/
+  - 'config/var/www/admin/control-panel/assets/**'
   # The WordPress configuration template, copied to each site; WordPress's own code style
   - 'config/var/www/wordpress/wp-config.php'
   - 'config/var/www/wordpress/**'

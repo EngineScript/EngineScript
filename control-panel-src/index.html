@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <!-- A translated page stops working: the browser replaces the text that React updates.
+         Chrome and Edge read this tag, other browsers the translate attribute above. -->
+    <meta name="google" content="notranslate">
+    <!-- The page's background; the script sets the chosen theme's -->
+    <meta name="theme-color" content="#f7f8f7" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#131816" media="(prefers-color-scheme: dark)">
+    <!-- Built from control-panel-src/ with "npm run build"; change the source, not the built files. -->
+    <!-- Content Security Policy: only the page's own files and API; nothing inline.
+         frame-ancestors cannot be set in a meta element: nginx sends X-Frame-Options: DENY. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <!-- The installer writes the version here and in the addresses of the script and the stylesheet -->
+    <meta name="dashboard-version" content="{ES_DASHBOARD_VER}">
+    <title>EngineScript Admin Dashboard</title>
+    <link rel="icon" type="image/png" href="/favicon.png" vite-ignore>
+    <link rel="preload" as="font" type="font/woff2" href="/assets/ibm-plex-sans-latin-wght-normal.woff2" crossorigin vite-ignore>
+    <script type="module" src="/src/main.tsx"></script>
+</head>
+<body>
+    <div id="root"><p>Loading dashboard…</p></div>
+    <noscript>The dashboard needs JavaScript.</noscript>
+</body>
+</html>

@@ -16,6 +16,10 @@
 *.rtf	 diff=astextplain
 *.RTF	 diff=astextplain
 
+# Built from control-panel-src/ with "npm run build"
+/config/var/www/admin/control-panel/assets/** linguist-generated
+/config/var/www/admin/control-panel/index.html linguist-generated
+
 # Exclude development tooling from git archive and GitHub source archives.
 # The product's documentation (README.md, CHANGELOG.md, SECURITY.md, docs/)
 # stays in them. Directories are named themselves, not as dir/**.
@@ -35,6 +39,7 @@
 /.yamllint.yml export-ignore
 /bandit.yml export-ignore
 /composer.json export-ignore
+/control-panel-src export-ignore
 /eslint.config.mjs export-ignore
 /package.json export-ignore
 /phpcs-extra.xml export-ignore

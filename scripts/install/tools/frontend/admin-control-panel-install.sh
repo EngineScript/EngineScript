@@ -24,32 +24,12 @@ CONTROL_PANEL_DIR="/var/www/admin/control-panel"
 # failed copy or substitution leaves the running panel as it was; the swap also drops files the
 # new version no longer has)
 build_control_panel() {
-    local dir="$1" index file panel_hash dashboard_ver
-    local fontawesome_placeholder='https://cdnjs.cloudflare.com/ajax/libs/font-awesome/{FONTAWESOME_VER}/css/all.min.css'
-    local fontawesome_url="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/${FONTAWESOME_VER}/css/all.min.css"
+    local dir="$1" index="$1/index.html" panel_hash dashboard_ver
 
     cp -a "${CONTROL_PANEL_SOURCE}/." "${dir}/" || { echo "Error: Failed to copy the admin control panel files" >&2; return 1; }
 
     # The panel's README.md and LICENSE document the repository copy; they are not served.
     rm -f "${dir}/README.md" "${dir}/LICENSE"
-
-    # Substitute frontend dependency versions
-    # Note: The Font Awesome version placeholder {FONTAWESOME_VER} may also appear in
-    # inline JS comments/strings in index.html, so we scope the substitution to only
-    # the specific Font Awesome CDN URL that contains the version segment. If the
-    # Font Awesome CDN path changes, update the pattern below accordingly.
-    index="${dir}/index.html"
-    sed -i "s|${fontawesome_placeholder}|${fontawesome_url}|g" "${index}" \
-        || { echo "Error: Failed to substitute the Font Awesome version in index.html" >&2; return 1; }
-    # Verify the CDN URL was replaced without treating explanatory comments/strings as failures.
-    if grep -Fq "${fontawesome_placeholder}" "${index}"; then
-        echo "Error: Failed to substitute Font Awesome version in index.html CDN URL; placeholder path still present." >&2
-        return 1
-    fi
-    if ! grep -Fq "${fontawesome_url}" "${index}"; then
-        echo "Error: Failed to configure Font Awesome CDN URL in index.html." >&2
-        return 1
-    fi
 
     # Dashboard version: the date it was installed (shown in the footer) and a hash of the panel's
     # files. The assets' URLs carry it, so they change whenever the files do, even on the same day.
@@ -60,15 +40,13 @@ build_control_panel() {
     fi
     dashboard_ver="${ES_DASHBOARD_VER}-${panel_hash}"
 
-    # Substitute and verify dashboard version placeholders in one pass
-    for file in index.html dashboard.js; do
-        sed -i "s|{ES_DASHBOARD_VER}|${dashboard_ver}|g" "${dir}/${file}" \
-            || { echo "Error: Failed to substitute the dashboard version in ${file}" >&2; return 1; }
-        if grep -q '{ES_DASHBOARD_VER}' "${dir}/${file}"; then
-            echo "Error: Failed to substitute dashboard version in ${file}; placeholder {ES_DASHBOARD_VER} still present." >&2
-            return 1
-        fi
-    done
+    # Substitute and verify the dashboard version: the page shows it, and loads its assets with it
+    sed -i "s|{ES_DASHBOARD_VER}|${dashboard_ver}|g" "${index}" \
+        || { echo "Error: Failed to substitute the dashboard version in index.html" >&2; return 1; }
+    if grep -q '{ES_DASHBOARD_VER}' "${index}" || ! grep -Fq "${dashboard_ver}" "${index}"; then
+        echo "Error: Failed to substitute the dashboard version in index.html." >&2
+        return 1
+    fi
 }
 
 install_beside "${CONTROL_PANEL_DIR}" "The Admin Control Panel" build_control_panel || exit 1

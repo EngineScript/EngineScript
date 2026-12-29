@@ -48,8 +48,7 @@ class DeploymentSurfaceTests(unittest.TestCase):
             self.write(f"{surface.PANEL_DIR}/{name}", f"{name}\n")
         for name in surface.TOOLS_FILES | surface.TOOLS_REPOSITORY_ONLY:
             self.write(f"{surface.TOOLS_DIR}/{name}", f"{name}\n")
-        self.write(f"{surface.PANEL_DIR}/index.html", "{ES_DASHBOARD_VER} {FONTAWESOME_VER}\n")
-        self.write(f"{surface.PANEL_DIR}/dashboard.js", "import './modules/api.js?v={ES_DASHBOARD_VER}';\n")
+        self.write(f"{surface.PANEL_DIR}/index.html", "/assets/dashboard.js?v={ES_DASHBOARD_VER}\n")
         self.write(f"{surface.TOOLS_DIR}/phpsysinfo/phpsysinfo.ini", "php = SEDPHPVER\n")
         subprocess.run(["git", "add", "--all"], check=True)  # nosec B603 B607
 
@@ -89,8 +88,8 @@ class DeploymentSurfaceTests(unittest.TestCase):
 
     def test_unsubstituted_placeholder_fails(self) -> None:
         for name, placeholder in (
-            ("modules/api.js", "{ES_DASHBOARD_VER}"),
-            ("dashboard.js", "{FONTAWESOME_VER}"),
+            ("assets/dashboard.css", "{ES_DASHBOARD_VER}"),
+            ("index.html", "{REACT_VER}"),
             ("api.php", "{API_KEY}"),
             ("controllers/BaseController.php", "SEDCACHEDIR"),
         ):

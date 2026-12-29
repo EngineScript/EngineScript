@@ -98,6 +98,9 @@ final class SiteController extends BaseController
     /**
      * Scan nginx config files in directory
      *
+     * Only the files that nginx.conf includes (sites-enabled/*.conf), so a copy
+     * such as example.com.conf.bak is not a second site.
+     *
      * @param string $realPath Directory path
      * @return list<string>|false Array of valid config paths or false on error
      */
@@ -110,7 +113,7 @@ final class SiteController extends BaseController
 
         $validFiles = [];
         foreach ($files as $file) {
-            if (in_array($file, ['.', '..', 'default'], true)) {
+            if (str_starts_with($file, '.') || !str_ends_with($file, '.conf')) {
                 continue;
             }
 
