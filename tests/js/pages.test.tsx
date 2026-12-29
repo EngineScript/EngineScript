@@ -34,7 +34,7 @@ describe("a page that is loading", () => {
 
     expect(await screen.findByText(failed)).toBeTruthy();
     expect(screen.queryByText(loading)).toBeNull();
-    expect(console.error).toHaveBeenCalledWith(`Failed to load ${path}:`, expect.any(Error));
+    expect(console.error).toHaveBeenCalledWith("Failed to load %s:", path, expect.any(Error));
   });
 
   it.each(pages)("%s reads a failure out with its reason, and says what to try", async (page, path, _loading, failed) => {

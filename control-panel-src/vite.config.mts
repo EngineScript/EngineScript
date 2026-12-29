@@ -56,6 +56,7 @@ function panelFiles(): Plugin {
     },
     // Vite lists the licenses of the JavaScript only
     writeBundle() {
+      // nosemgrep: javascript.lang.correctness.no-replaceall.no-replaceall -- Node.js runs this, not a browser
       const fonts = FONT_PACKAGES.map((name) => `\n## ${name} (font)\n\n${readFileSync(resolve(REPOSITORY, "node_modules", name, "LICENSE"), "utf8").replaceAll("\r\n", "\n").trim()}\n`);
       appendFileSync(resolve(PANEL, LICENSES), fonts.join(""));
     }

@@ -63,7 +63,8 @@ function usePage(announce: (message: string) => void): [PageId, (next: PageId) =
   const show = useCallback((next: PageId) => {
     setPage(next);
     scrollTo(0, 0);
-    announce(`Navigated to ${PAGES.find(({ id }) => id === next)?.label} page`);
+    const label = PAGES.find(({ id }) => id === next)?.label;
+    announce(`Navigated to ${label} page`);
   }, [announce]);
 
   useEffect(() => {

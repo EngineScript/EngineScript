@@ -52,7 +52,7 @@ export function useApi<T extends object>(path: ApiPath, refresh: number, name: s
           loaded(data);
         }
       } catch (error) {
-        console.error(`Failed to load ${path}:`, error);
+        console.error("Failed to load %s:", path, error);
         if (current) {
           failed(messageOf(error));
         }

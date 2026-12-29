@@ -101,6 +101,8 @@ export default [
       ...modernizationRules,
       // A sentence may hold a <code> element
       "@stylistic/jsx-one-expression-per-line": "off",
+      // The plugin's versions differ on the "=" of a type with one option per line
+      "@stylistic/operator-linebreak": ["error", "before", { overrides: { "=": "after" } }],
       "logical-assignment-operators": ["error", "always"],
       "no-useless-concat": "error",
       "no-var": "error",
