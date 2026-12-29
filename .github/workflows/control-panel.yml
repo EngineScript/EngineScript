@@ -121,7 +121,7 @@ jobs:
 
       - name: Setup PHP 8.3
         id: setup_php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a  # 2.41.0
         with:
           # 8.3 is the control panel's minimum version (composer.json's platform)
           php-version: '8.3'
@@ -226,7 +226,7 @@ jobs:
 
       - name: Setup PHP 8.3
         id: setup_php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a  # 2.41.0
         with:
           php-version: '8.3'
           coverage: none
@@ -312,7 +312,7 @@ jobs:
 
       - name: Setup PHP 8.3
         id: setup_php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a  # 2.41.0
         with:
           php-version: '8.3'
           coverage: none
@@ -403,7 +403,7 @@ jobs:
 
       - name: Setup PHP 8.3
         id: setup_php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a  # 2.41.0
         with:
           php-version: '8.3'
           coverage: none
@@ -513,7 +513,7 @@ jobs:
 
       - name: Setup PHP 8.3
         id: setup_php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a  # 2.41.0
         with:
           php-version: '8.3'
           coverage: none
@@ -593,7 +593,7 @@ jobs:
 
       - name: Setup PHP 8.3
         id: setup_php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a  # 2.41.0
         with:
           php-version: '8.3'
           coverage: none
@@ -673,7 +673,7 @@ jobs:
 
       - name: Setup PHP 8.3
         id: setup_php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a  # 2.41.0
         with:
           # PHP renders the API responses the tests serve (tests/js/render-api.php)
           php-version: '8.3'
@@ -1013,7 +1013,7 @@ jobs:
 
       - name: Setup PHP 8.4
         id: setup_php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a  # 2.41.0
         with:
           php-version: '8.4'
           coverage: pcov
@@ -1140,7 +1140,7 @@ jobs:
 
       - name: Setup PHP ${{ matrix.php-version }}
         id: setup_php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962  # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a  # 2.41.0
         with:
           php-version: ${{ matrix.php-version }}
           coverage: none
