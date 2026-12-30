@@ -118,6 +118,16 @@ updates:
         dependency-type: "production"
       dev-dependencies:
         dependency-type: "development"
+    ignore:
+      # typescript-eslint supports TypeScript up to 6.0. Remove this once it supports 7.
+      - dependency-name: "typescript"
+        update-types:
+          - "version-update:semver-major"
+      # The types of the Node.js version that CI runs (node-version in control-panel.yml).
+      # Raise both together.
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
     # Allow updates to all dependency types
     allow:
       - dependency-type: "direct"
