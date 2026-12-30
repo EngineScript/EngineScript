@@ -236,21 +236,26 @@ auto_failed="$(cat "${AUTO_UPDATE_STATE_DIR}/${auto_part}.failed" 2> /dev/null)"
 debug_print "${auto_part} | ${auto_switch} | ${auto_last:-none} | ${auto_waiting:-none} | ${auto_failed:-none}" \
     "| ${auto_part} | \`${auto_switch}\` | ${auto_last:-none} | ${auto_waiting:-none} | ${auto_failed:-none} |"
 
-# Software Versions
+# Software Versions: what is installed, beside the version this copy of EngineScript installs
 debug_print "\n## Software Versions\n" "\n## Software Versions\n"
-debug_print "| Software | Version |" "| Software | Version |"
-debug_print "|----------|----------|" "|----------|----------|"
+debug_print "| Software | Installed | EngineScript's version |" "| Software | Installed | EngineScript's version |"
+debug_print "|----------|-----------|------------------------|" "|----------|-----------|------------------------|"
+# Usage: version_row <software> <installed version, or nothing> <EngineScript's version>
+version_row() {
+    debug_print "$1 | ${2:-not found} | $3" "| $1 | \`${2:-not found}\` | \`$3\` |"
+}
+ES_NGINX_BUILD="$(nginx_build_fingerprint)"
+PHP_PACKAGE_VER="$(dpkg-query -W -f='${Version}' "php${PHP_VER}-fpm" 2> /dev/null)"
+# phpMyAdmin's folder has an empty file named after its release
+PHPMYADMIN_INSTALLED="$(find /var/www/admin/tools/phpmyadmin -maxdepth 1 -name 'RELEASE-DATE-*' 2> /dev/null | sed -n '1s/.*RELEASE-DATE-//p')"
 # shellcheck disable=SC2153  # MARIADB_VER comes from enginescript-variables.txt
-debug_print "MariaDB | ${MARIADB_VER}" "| MariaDB | \`${MARIADB_VER}\` |"
-if [[ -n "${MARIADB_PREV_VER:-}" ]]; then
-  debug_print "MariaDB (previous series) | ${MARIADB_PREV_VER}" "| MariaDB (previous series) | \`${MARIADB_PREV_VER}\` |"
-fi
-debug_print "NGINX | ${NGINX_VER}" "| NGINX | \`${NGINX_VER}\` |"
-debug_print "OpenSSL | ${OPENSSL_VER}" "| OpenSSL | \`${OPENSSL_VER}\` |"
-debug_print "PCRE2 | ${PCRE2_VER}" "| PCRE2 | \`${PCRE2_VER}\` |"
-debug_print "PHP | ${PHP_VER}" "| PHP | \`${PHP_VER}\` |"
-debug_print "phpMyAdmin | ${PHPMYADMIN_VER}" "| phpMyAdmin | \`${PHPMYADMIN_VER}\` |"
-debug_print "Zlib | ${ZLIB_VER}" "| Zlib | \`${ZLIB_VER}\` |"
+version_row "MariaDB" "$(mariadb_installed_version)" "${MARIADB_VER}${MARIADB_PREV_VER:+ (previous series: ${MARIADB_PREV_VER})}"
+version_row "NGINX" "$(nginx_installed_part nginx)" "${NGINX_VER}"
+version_row "OpenSSL (in NGINX)" "$(nginx_installed_part openssl)" "${OPENSSL_VER}"
+version_row "PCRE2 (in NGINX)" "$(nginx_installed_part pcre2)" "${PCRE2_VER}"
+version_row "PHP" "${PHP_PACKAGE_VER%%[-+~]*}" "${PHP_CONFIGURED_VER}"
+version_row "phpMyAdmin" "${PHPMYADMIN_INSTALLED}" "${PHPMYADMIN_VER}"
+version_row "Zlib (in NGINX)" "$(nginx_installed_part zlib)" "$(sed -n 's/.* zlib=\([^ ]*\).*/\1/p' <<< "${ES_NGINX_BUILD}")"
 
 # NGINX Details
 debug_print "\n### NGINX Configuration\n" "\n### NGINX Configuration\n"

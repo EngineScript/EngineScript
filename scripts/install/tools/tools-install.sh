@@ -72,9 +72,6 @@ run_tool "fail2ban" /usr/local/bin/enginescript/scripts/install/tools/security/f
 # Lynis: security audit
 run_tool "Lynis" /usr/local/bin/enginescript/scripts/install/tools/security/lynis.sh
 
-# Wordfence CLI Malware Scanner
-run_tool "Wordfence CLI" /usr/local/bin/enginescript/scripts/install/tools/security/wordfence-cli.sh
-
 # WPScan
 run_tool "WPScan" /usr/local/bin/enginescript/scripts/install/tools/security/wpscan.sh
 

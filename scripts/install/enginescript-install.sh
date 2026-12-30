@@ -41,7 +41,8 @@ if [[ "${SERVER_MEMORY_TOTAL_80}" -lt 1000 ]];
     echo "WARNING: Total server memory is low."
     echo "It is recommended that a server running EngineScript has at least 2GB total memory."
     echo "EngineScript will attempt to configure memory settings that will work for a 1GB server, but performance is not guaranteed."
-    echo "You may need to manually change memory limits in PHP and MariaDB."
+    echo "EngineScript sets the memory limits of PHP, MariaDB, and Redis from the server's memory. To change one after the install,"
+    echo "add KEY=value to /etc/enginescript/tuning-overrides.conf, then run: es.menu > Performance Tools > Re-tune Services"
     sleep 10
   else
     echo "Memory Test: 80% of total server memory: ${SERVER_MEMORY_TOTAL_80}"
@@ -81,6 +82,8 @@ if [[ "${ENGINESCRIPT_AUTO_UPDATE}" = "0" ]]; then
         sed -i 's/^ENGINESCRIPT_AUTO_UPDATE=0/ENGINESCRIPT_AUTO_UPDATE=1/' /home/EngineScript/enginescript-install-options.txt
         ENGINESCRIPT_AUTO_UPDATE=1
         echo -e "\nAutomatic updates have been enabled.\n"
+        echo "PHP and MariaDB updates, security fixes included, are not automatic. Install them regularly with:"
+        echo -e "es.menu > Update Software > Update Ubuntu Software\n"
         sleep 2
         break
         ;;

@@ -63,9 +63,6 @@ show_open_ports() {
 site_options=(
   "Find PHP Files in Uploads Folders (All Domains)"
   "Verify WordPress Core Files (All Domains)"
-  "Wordfence CLI Malware Scan"
-  "Wordfence CLI Remediate Infected Files (After Malware Scan)"
-  "Wordfence CLI Vulnerability Scan"
   "WPScan Vulnerability Scan"
 )
 server_options=(
@@ -99,24 +96,12 @@ while true
           pause
           break
           ;;
-        "Wordfence CLI Malware Scan")
-          /usr/local/bin/enginescript/scripts/functions/security/wordfence-cli-malware-scan.sh
-          break
-          ;;
-        "Wordfence CLI Remediate Infected Files (After Malware Scan)")
-          /usr/local/bin/enginescript/scripts/functions/security/wordfence-cli-remediate.sh
-          break
-          ;;
-        "Wordfence CLI Vulnerability Scan")
-          /usr/local/bin/enginescript/scripts/functions/security/wordfence-cli-vuln-scan.sh
-          break
-          ;;
         "WPScan Vulnerability Scan")
           /usr/local/bin/enginescript/scripts/functions/security/wpscan.sh
           break
           ;;
         "Firewall Status (UFW)")
-          run_tool ufw ufw status verbose
+          run_menu_tool ufw ufw status verbose
           pause
           break
           ;;
@@ -126,7 +111,7 @@ while true
           break
           ;;
         "Nginx Configuration Security Check (Gixy-Next)")
-          run_tool gixy gixy /etc/nginx/nginx.conf
+          run_menu_tool gixy gixy /etc/nginx/nginx.conf
           pause
           break
           ;;
@@ -137,12 +122,12 @@ while true
           ;;
         "Security Audit (Lynis)")
           echo "The audit takes a minute or two; the full report is saved in /var/log/lynis-report.dat."
-          run_tool lynis lynis audit system --quick
+          run_menu_tool lynis lynis audit system --quick
           pause
           break
           ;;
         "SSH Login Bans (fail2ban)")
-          if run_tool fail2ban-client fail2ban-client status sshd; then
+          if run_menu_tool fail2ban-client fail2ban-client status sshd; then
             echo ""
             echo "To lift a ban: fail2ban-client set sshd unbanip <address>"
           fi

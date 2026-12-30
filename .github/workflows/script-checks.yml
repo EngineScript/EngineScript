@@ -101,6 +101,7 @@ jobs:
           - site-archive
           - tuning-plan
           - wp-cli-release
+          - wpscan
 
     steps:
       - name: Checkout repository

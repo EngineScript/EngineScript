@@ -23,7 +23,7 @@ cd "/var/www/sites/${SELECTED_SITE}/html" || exit 1
 # owns (wp_cli_packages_dir).
 WP_CLI_PACKAGES_DIR="$(wp_cli_packages_dir)"
 if [[ ! -d "${WP_CLI_PACKAGES_DIR}/vendor/wp-cli/doctor-command" ]]; then
-  echo "The WP-CLI doctor command is not installed. Run Update Server Tools (es.menu > Update), then try again."
+  echo "The WP-CLI doctor command is not installed. Run Update Server Tools (es.menu > Update Software), then try again."
   pause
   exit 1
 fi

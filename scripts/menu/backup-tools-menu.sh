@@ -152,7 +152,7 @@ test_s3() {
     return 1
   fi
   if [[ ! -x "${AWS}" ]]; then
-    echo "The AWS CLI is not installed (${AWS}). Set INSTALL_S3_BACKUP=1 in es.config and run:"
+    echo "The AWS CLI is not installed (${AWS}). To install it, run:"
     echo "  /usr/local/bin/enginescript/scripts/install/tools/system/amazon-s3-install.sh"
     return 1
   fi

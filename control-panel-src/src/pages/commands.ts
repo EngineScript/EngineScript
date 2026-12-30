@@ -5,6 +5,7 @@ export const COMMANDS = [
   ["es.cloudflare-cache", "Clear Cloudflare's cache for one site or all sites"],
   ["es.config", "Open the configuration file in Nano"],
   ["es.debug", "Display debug information for EngineScript"],
+  ["es.debugmode", "Turn debug mode on or off, which pauses after each install and update step (on, off, or status)"],
   ["es.help", "Display EngineScript commands and locations"],
   ["es.images", "Compress images in WordPress uploads directory (server-wide)"],
   ["es.info", "Display server information"],

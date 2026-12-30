@@ -87,7 +87,7 @@ while true
           ;;
         "Disk Usage (ncdu)")
           # -x stays on the root filesystem
-          run_tool ncdu ncdu -x /
+          run_menu_tool ncdu ncdu -x /
           break
           ;;
         "Display Server Info")

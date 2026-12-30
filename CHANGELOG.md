@@ -6,6 +6,26 @@ Changes are organized by date, with the most recent changes listed first.
 
 ## 2026-12-29
 
+### 🐛 FIXES
+
+- **Test S3 Connection names the right step when the AWS CLI is missing:** the message in `es.menu` > Backup Tools told you to set `INSTALL_S3_BACKUP`, an option that no longer exists. It now only gives the command that installs the AWS CLI.
+- **Four tools in `es.menu` work again:** since 2026-11-16, Firewall Status, Security Audit (Lynis), and SSH Login Bans only printed the tool's help text, and Disk Usage opened the folder you were in instead of the whole server. A tool that is not installed did nothing; the menu now says how to install it.
+- **It is clearer that PHP and MariaDB updates are not automatic:** `es.config`, `es.install`, and `es.menu` > Update Software now say that you install them, security fixes included, with Update Ubuntu Software. That menu entry now names PHP, MariaDB, and Redis. The EngineScript update adds the text to your options file once, and changes none of your settings.
+- **Update PHP is gone from `es.menu` > Update Software:** it no longer installed PHP updates, which come with Update Ubuntu Software. It only switched to the PHP version set in `es.config` when that was not the one in use, and Switch PHP Version does the same. Switch PHP Version now also removes a second PHP version that an interrupted switch left behind: choose the version you already use.
+- **WPScan Vulnerability Scan checks every installed plugin and theme:** on Ubuntu 26.04 it checked no plugins at all, and on Ubuntu 24.04 only the ones that show in the site's pages. It now gets the list of what is installed.
+  - The scan says how many of your WPScan API token's daily requests it needs, and asks first when there are too few left. A free token has 25 a day, and a scan uses one for WordPress and one for each plugin and theme. When they run out, WPScan shows the rest without vulnerabilities, even when they have some.
+  - Without a token (`WPSCANAPI` in `es.config`), it says that it cannot show known vulnerabilities.
+  - The token is no longer in the command line, where other users on the server could read it.
+- **`es.debug` shows the versions that are installed**, beside the ones EngineScript would install. It listed only the second.
+- **Messages name the right menus and settings:** Create Domain, Import Domain, and the WP-CLI Doctor name the menu entry to use. On a server with little memory, `es.install` says how to change the memory limits. Update Server Tools no longer says that EngineScript was updated, and its list includes acme.sh.
+- **`es.debugmode` is in the README and in the control panel's list of commands.**
+
+### 🗑️ REMOVALS
+
+- **Wordfence CLI:** its free version ended on 2026-10-14, and Wordfence sells no new licenses for it, so its three scans in `es.menu` > Security Tools could no longer run without a paid license. The menu entries, the install step, and the daily update are gone.
+  - EngineScript now has no scan for known malware. Verify WordPress Core Files and Find PHP Files in Uploads Folders are still in the same menu, and still run every day.
+  - Your server keeps the `wordfence` command, and a paid license works until it expires. To remove it: `apt-get purge wordfence`
+
 ### 🔄 CHANGED
 
 - **The admin control panel has a new design:** the dashboard was rebuilt with a clearer layout, light and dark themes, and pages that fit a phone screen without scrolling sideways. The pages, the keyboard shortcuts, and the login are the same. The EngineScript update installs it.

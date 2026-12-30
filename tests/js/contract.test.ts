@@ -100,10 +100,17 @@ describe("the built page", () => {
 });
 
 describe("the server commands", () => {
-  it("each one is an alias that EngineScript installs", () => {
-    const aliases = read("scripts/install/alias/enginescript-alias-install.sh");
-    for (const [name] of COMMANDS) {
-      expect(aliases).toContain(name);
-    }
+  const installed = [...read("scripts/install/alias/enginescript-alias-install.sh").matchAll(/^install_exec_command "(es\.[a-z-]+)"/gm)].map(([, name]) => name);
+
+  it("are the ones EngineScript installs, every one of them", () => {
+    expect(installed).toContain("es.menu");
+    expect(COMMANDS.map(([name]) => name)).toEqual(installed);
+  });
+
+  it("are the ones in the README and in es.help", () => {
+    const readme = [...read("README.md").matchAll(/^\|\*\*`(es\.[a-z-]+)`\*\*\|/gm)].map(([, name]) => name);
+    const help = [...read("scripts/functions/alias/alias-help.sh").matchAll(/^(es\.[a-z-]+) +- /gm)].map(([, name]) => name);
+    expect(readme).toEqual(installed);
+    expect(help).toEqual(installed);
   });
 });
