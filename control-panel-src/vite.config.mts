@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
@@ -62,6 +63,26 @@ function panelFiles(): Plugin {
     }
   };
 }
+
+/**
+ * Windows: started from a path with a lower-case drive letter (c:\), Vitest loads its own runtime
+ * twice, as c: and as C:, and every test file fails with "Vitest failed to find the runner". It is
+ * already loaded when it reads this file, so the same command runs again from the upper-case path.
+ * Can go once Vitest is fixed: https://github.com/vitest-dev/vitest/issues/11872
+ */
+function restartVitestFromUpperCaseDrive() {
+  const [, cli = "", ...options] = process.argv;
+  if (process.platform !== "win32" || !/^[a-z]:.*[/\\]vitest\.mjs$/.test(cli)) {
+    return;
+  }
+  const { error, status } = spawnSync(process.execPath, [...process.execArgv, cli[0].toUpperCase() + cli.slice(1), ...options], { stdio: "inherit" });
+  if (error) {
+    throw error;
+  }
+  process.exit(status ?? 1);
+}
+
+restartVitestFromUpperCaseDrive();
 
 export default defineConfig({
   root: SOURCE,
