@@ -117,6 +117,8 @@ export default defineConfig({
       // Every source file counts, also one that no test loads
       include: ["control-panel-src/src/**/*.{ts,tsx}"],
       reportsDirectory: resolve(REPOSITORY, "coverage"),
+      // The mutation tests keep their reports and saved results in the same folder
+      clean: false,
       reporter: ["text", "lcovonly"],
       thresholds: { lines: 95, branches: 90, functions: 95 }
     }
