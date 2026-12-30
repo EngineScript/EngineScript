@@ -69,7 +69,7 @@
     "katex": "0.19.1",
     "re2js": "2.8.7",
     "@stryker-mutator/core": {
-      "minimatch": "11.0.12"
+      "minimatch": "11.0.25"
     },
     "typed-rest-client": {
       "qs": "6.17.2"
