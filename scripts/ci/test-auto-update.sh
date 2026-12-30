@@ -174,6 +174,17 @@ check "after a build the server is up to date" "$(nginx_auto_update_target)" ""
 check "a new PCRE2 release puts it behind" "$(PCRE2_VER=10.50; nginx_auto_update_target)" "nginx=1.31.8 openssl=4.1.0 pcre2=10.50 zlib=zlib-1.3.2 headers-more=0.41 cache-purge=3.0.4 http3=0 rev=1"
 check "the record wins over the binary's versions" "$(FAKE_NGINX_VER=1.0.0 nginx_auto_update_target)" ""
 
+echo "Nginx: the installed versions (es.debug)"
+# Usage: installed_parts: the parts es.debug shows
+installed_parts() { echo "$(nginx_installed_part nginx)/$(nginx_installed_part openssl)/$(nginx_installed_part pcre2)/$(nginx_installed_part zlib)"; }
+check "they come from the record, not from the versions EngineScript has now" \
+  "$(NGINX_VER=1.31.9 OPENSSL_VER=4.2.0 PCRE2_VER=10.50 ZLIB_VER=1.3.3; installed_parts)" "1.31.8/4.1.0/10.49/zlib-1.3.2"
+check "a part the record does not have prints nothing" "$(nginx_installed_part ngin)" ""
+mv "${ES_AUTO_UPDATE_DIR}/nginx.installed" "${WORK}/nginx.record"
+check "without a record the binary's two versions are used" "$(FAKE_NGINX_VER=1.31.7 FAKE_OPENSSL_VER=4.0.2 installed_parts)" "1.31.7/4.0.2//"
+check "without Nginx nothing is printed" "$(ES_NGINX_BIN="${WORK}/missing" installed_parts)" "///"
+mv "${WORK}/nginx.record" "${ES_AUTO_UPDATE_DIR}/nginx.installed"
+
 echo "The scripts that keep the fingerprint"
 check "nginx-update.sh records it after its checks pass" "$(sed -n '/^echo "PASSED: Nginx is running."/,$p' "${REPO_ROOT}/scripts/update/nginx-update.sh" | grep -c '^record_nginx_build_fingerprint$')" "1"
 check "nginx-install.sh records it" "$(grep -c '^record_nginx_build_fingerprint$' "${REPO_ROOT}/scripts/install/nginx/nginx-install.sh")" "1"

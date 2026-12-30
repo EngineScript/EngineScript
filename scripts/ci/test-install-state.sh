@@ -427,6 +427,42 @@ else
   fail "report_tools_not_installed left a list when every tool installed"
 fi
 
+# run_menu_tool (the menus): the command gets its arguments and returns its own status, and a tool
+# that is missing is named with the way to install it
+out="$(run_menu_tool bash bash -c 'echo "$1+$2"; exit 3' _ one "two words" 2>&1)" && status=0 || status=$?
+if [[ "${out}:${status}" == "one+two words:3" ]]; then
+  pass "run_menu_tool passes the arguments on and returns the command's status"
+else
+  fail "run_menu_tool gave '${out}' with status ${status}"
+fi
+out="$(command() { return 1; }; for tool in gixy lynis fail2ban-client ncdu; do run_menu_tool "${tool}" "${tool}" && echo "ran ${tool}"; done; true)"
+if [[ "$(grep -c 'es.menu > Update Software > Update Server Tools$' <<< "${out}")" == "3" ]] \
+    && grep -qx "ncdu is not installed. Install it with: apt-get install ncdu" <<< "${out}" && ! grep -q "^ran " <<< "${out}"; then
+  pass "run_menu_tool names the way to install a missing tool, and does not run it"
+else
+  fail "run_menu_tool said this about missing tools: ${out}"
+fi
+
+# A second function with the same name replaces the first one without a warning
+duplicates="$(cat "${REPO_ROOT}"/scripts/functions/shared/*.sh | sed -nE 's/^(function )?([A-Za-z_][A-Za-z0-9_]*) ?\(\).*/\2/p' | sort | uniq -d)"
+if [[ -z "${duplicates}" ]]; then
+  pass "the shared libraries define no function twice"
+else
+  fail "the shared libraries define these functions more than once: ${duplicates}"
+fi
+
+# The text of each option in the Update Software menu is also the text its case waits for
+update_menu="${REPO_ROOT}/scripts/menu/update-menu.sh"
+missing=""
+while IFS= read -r option; do
+  grep -qF "        \"${option}\")" "${update_menu}" || missing+="${option}; "
+done < <(sed -n '/^    options=(/,/^    )/s/^ *"\(.*\)"$/\1/p' "${update_menu}")
+if [[ -z "${missing}" && "$(sed -n '/^    options=(/,/^    )/p' "${update_menu}" | grep -c '"')" -gt 5 ]]; then
+  pass "every option in the Update Software menu does something"
+else
+  fail "options in the Update Software menu that do nothing: ${missing}"
+fi
+
 # report_tools_not_configured: an installed tool without its configuration is listed as such, on
 # screen and in its file; with none the file is removed
 ES_TOOLS_NOT_CONFIGURED_FILE="${STEP_DIR}/tools-not-configured.txt"

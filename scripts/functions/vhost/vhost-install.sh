@@ -154,12 +154,12 @@ done
 
 # Verify if the domain is already configured
 if es_site_exists "${DOMAIN}"; then
-  echo -e "\n\n${BOLD}Pre-installation Check: Failed${NORMAL}\n\n${DOMAIN} is already installed.${NORMAL}\n\nIf you believe this is an error, please remove the domain by using the ${BOLD}es.menu${NORMAL} command and selecting the Server & Site Tools option\n\n"
+  echo -e "\n\n${BOLD}Pre-installation Check: Failed${NORMAL}\n\n${DOMAIN} is already installed.${NORMAL}\n\nIf you believe this is an error, please remove the domain with: ${BOLD}es.menu${NORMAL} > Domain Configuration Tools > Remove Domain\n\n"
   exit 1
 fi
 LEFTOVERS="$(site_leftovers "${DOMAIN}")"
 if [[ -n "${LEFTOVERS}" ]]; then
-  echo -e "\n\n${BOLD}Pre-installation Check: Failed${NORMAL}\n\n${DOMAIN} is not on the site list, but parts of a site are already on this server:\n${LEFTOVERS}\n\nRemove them first: es.menu > Domain Configuration > Remove Domain, then choose to type the domain.\n" >&2
+  echo -e "\n\n${BOLD}Pre-installation Check: Failed${NORMAL}\n\n${DOMAIN} is not on the site list, but parts of a site are already on this server:\n${LEFTOVERS}\n\nRemove them first: es.menu > Domain Configuration Tools > Remove Domain, then choose to type the domain.\n" >&2
   exit 1
 fi
 echo "${BOLD}Pre-installation Check: Passed${NORMAL}"

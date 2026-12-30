@@ -204,6 +204,7 @@ With EngineScript's repositories, apt never moves a server to another PHP versio
 |**`es.cloudflare-cache`**|Clears Cloudflare's cache for one site or all sites|
 |**`es.config`**|Opens the configuration file in Nano|
 |**`es.debug`**|Displays debug information for EngineScript|
+|**`es.debugmode`**|Turns debug mode on or off, which pauses after each install and update step *(`on`, `off`, or `status`)*|
 |**`es.help`**|Displays EngineScript commands and locations|
 |**`es.images`**|Losslessly compress all images in the WordPress /uploads directory *(server-wide)*|
 |**`es.info`**|Displays server information|
@@ -275,7 +276,6 @@ EngineScript includes a web-based admin control panel at `https://admin.yourdoma
 |WP-CLI: WP Launch Check||<https://github.com/pantheon-systems/wp_launch_check>|
 |**Security**|||
 |UNCOMPLICATED FIREWALL (UFW)||Bundled with Ubuntu|
-|WORDFENCE CLI||<https://github.com/wordfence/wordfence-cli/releases>|
 |WPSCAN||<https://wpscan.com/>|
 |**Development Tools**|||
 |PNGOUT|20200115|<http://www.jonof.id.au/kenutils.html>|

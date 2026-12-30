@@ -174,6 +174,31 @@ function record_nginx_build_fingerprint() {
 
 
 # ----------------------------------------------------------------
+# Print the version of one part of the installed Nginx (nginx, openssl, pcre2, zlib, ...), or
+# nothing when it is not known. The record of the build has every part; without a record, the
+# binary reports its own version and OpenSSL's. ES_NGINX_BIN overrides the binary (for tests).
+# Usage: nginx_installed_part <part>
+function nginx_installed_part() {
+    local record build_info field
+    record="$(auto_update_dir)/nginx.installed"
+
+    if [[ -f "${record}" ]]; then
+        for field in $(< "${record}"); do
+            if [[ "${field}" == "$1="* ]]; then
+                echo "${field#*=}"
+            fi
+        done
+        return 0
+    fi
+    build_info="$("${ES_NGINX_BIN:-/usr/sbin/nginx}" -V 2>&1)" || return 0
+    if [[ "$1" == "nginx" && "${build_info}" =~ nginx/([0-9.]+) ]] \
+        || [[ "$1" == "openssl" && "${build_info}" =~ built\ with\ OpenSSL\ ([^[:space:]]+) ]]; then
+        echo "${BASH_REMATCH[1]}"
+    fi
+}
+
+
+# ----------------------------------------------------------------
 # Print the fingerprint Nginx should be rebuilt to, or nothing when the installed Nginx is
 # current
 #

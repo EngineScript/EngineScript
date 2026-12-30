@@ -1179,6 +1179,34 @@ check "the options template has neither option" \
   "$(grep -cE 'AUTO_UPDATE_(PHP|MARIADB)' "${REPO_ROOT}/config/home/enginescript-install-options.txt" || true)" "0"
 unset -f notify_admin remove_options
 
+echo "add_manual_updates_text"
+TEMPLATE="${REPO_ROOT}/config/home/enginescript-install-options.txt"
+# Usage: manual_text <options file>. Sets RESULT to the status
+manual_text() {
+  RESULT=0
+  ENGINESCRIPT_INSTALL_OPTIONS_FILE="$1" add_manual_updates_text > /dev/null || RESULT=$?
+}
+# The template from before the text: the two lines and the "#" line below them are missing
+sed '/^# PHP and MariaDB are not updated automatically/,/^#$/d' "${TEMPLATE}" > "${WORK}/options-manual.txt"
+chmod 600 "${WORK}/options-manual.txt"
+check "the old options file is the template without three lines" "$(( $(wc -l < "${TEMPLATE}") - $(wc -l < "${WORK}/options-manual.txt") ))" "3"
+manual_text "${WORK}/options-manual.txt"
+check "the text is added where the template has it" "${RESULT}:$(cmp "${WORK}/options-manual.txt" "${TEMPLATE}" && echo same)" "0:same"
+check "the options file keeps its mode" "$(stat -c %a "${WORK}/options-manual.txt")" "600"
+manual_text "${WORK}/options-manual.txt"
+check "running it again changes nothing" "${RESULT}:$(cmp "${WORK}/options-manual.txt" "${TEMPLATE}" && echo same)" "0:same"
+printf 'TEST_MODE=0\nAUTO_UPDATE_NGINX=0\nPUSHBULLET_TOKEN="x"\n' > "${WORK}/options-bare.txt"
+manual_text "${WORK}/options-bare.txt"
+check "without the comment on Nginx it goes above the option, which keeps its value" \
+  "${RESULT}:$(sed 's/^# PHP and MariaDB .*/text/' "${WORK}/options-bare.txt" | tr '\n' '|')" \
+  '0:TEST_MODE=0|text|# them regularly: es.menu > Update Software > Update Ubuntu Software|#|AUTO_UPDATE_NGINX=0|PUSHBULLET_TOKEN="x"|'
+printf 'TEST_MODE=0\n' > "${WORK}/options-none.txt"
+manual_text "${WORK}/options-none.txt"
+check "a file without Nginx's option is left alone" "${RESULT}:$(cat "${WORK}/options-none.txt")" "0:TEST_MODE=0"
+manual_text "${WORK}/missing.txt"
+check "a server without an options file is fine, and gets none" "${RESULT}:$([[ -e "${WORK}/missing.txt" ]] && echo created || echo absent)" "0:absent"
+unset -f manual_text
+
 echo "add_missing_ppas (the weekly job)"
 # shellcheck disable=SC2034  # read by add_missing_ppas
 ENGINESCRIPT_PPAS=("ppa:example/one")

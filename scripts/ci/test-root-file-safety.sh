@@ -307,7 +307,7 @@ lacks "nor one that is not wp-config.php" install_wp_config "${WORK}/keep" "${HT
 check "and nothing is removed" "$(test -d "${WORK}/keep" && echo kept)" "kept"
 unset ES_SITES_DIR ES_WP_TEMPLATES
 
-echo "Create Domain, Import Domain, staging, and Wordfence remediation write site files as www-data"
+echo "Create Domain, Import Domain, and staging write site files as www-data"
 for script in vhost-install.sh vhost-import.sh; do
   check "${script}: wp-config.php is built as a draft and put in place as www-data" \
     "$(grep -c 'WP_CONFIG_DRAFT="$(new_wp_config_draft)"' "${REPO_ROOT}/scripts/functions/vhost/${script}"):$(grep -c 'install_wp_config "${WP_CONFIG_DRAFT}"' "${REPO_ROOT}/scripts/functions/vhost/${script}"):$(grep -cE '^ *(cp|sed -i|configure_redis|fetch_wp_salts|configure_wpconfig_settings) .*(html|TARGET_WP_PATH\})/wp-config\.php|^ *"\$\{TARGET_WP_PATH\}/wp-config\.php"' "${REPO_ROOT}/scripts/functions/vhost/${script}")" \
@@ -320,8 +320,6 @@ check "staging: no root write, sed -i, or chmod on the copy's files" \
   "$(grep -cE '> "\$\{STAGING_ROOT\}|^ *(sed -i|chmod|mkdir -p) .*STAGING_ROOT\}/' "${STAGING_SCRIPT}")" "0"
 check "staging: the copy is unpacked in the private staging area, then renamed into place" \
   "$(grep -c 'private_staging_dir "${STAGING_DIR}"' "${STAGING_SCRIPT}"):$(grep -c 'mv -T "${work}" "${STAGING_ROOT}"' "${STAGING_SCRIPT}")" "1:1"
-check "Wordfence remediation runs as www-data" \
-  "$(grep -cE '^\(cd / && run_as_www_data wordfence remediate ' "${REPO_ROOT}/scripts/functions/security/wordfence-cli-remediate.sh"):$(grep -cE '^wordfence remediate' "${REPO_ROOT}/scripts/functions/security/wordfence-cli-remediate.sh")" "1:0"
 UPDATE_SCRIPT="${REPO_ROOT}/scripts/update/enginescript-update.sh"
 check "EngineScript update: Tiny File Manager's config.php is written as www-data, with no root copy into the tools" \
   "$(grep -c 'replace_as_www_data "${TOOLS_DIR}/tinyfilemanager/config.php"' "${UPDATE_SCRIPT}"):$(grep -cE '^ *(cp|install|mv)( .*)? "?\$\{TOOLS_DIR\}/' "${UPDATE_SCRIPT}")" "1:0"

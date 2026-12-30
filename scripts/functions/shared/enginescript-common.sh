@@ -1713,14 +1713,20 @@ function find_php_in_uploads() {
 
 
 # ----------------------------------------------------------------
-# Run a tool from a menu, or say how to install it: servers set up before a tool was added get
-# it from Update Software > Update Server Tools
-# Usage: run_tool <tool> <command> [arguments]
-function run_tool() {
+# Run a tool from a menu, or say how to install it. Update Server Tools installs fail2ban,
+# Gixy-Next, and Lynis; the others are Ubuntu packages with the same name as their command.
+# (run_tool, further down, is the install's: it runs a tool's install script.)
+# Usage: run_menu_tool <tool> <command> [arguments]
+function run_menu_tool() {
     local tool="$1"
     shift
     if ! command -v "${tool}" > /dev/null 2>&1; then
-        echo "${tool} is not installed. Install it with: es.menu > Update Software > Update Server Tools"
+        case "${tool}" in
+            fail2ban-client|gixy|lynis)
+                echo "${tool} is not installed. Install it with: es.menu > Update Software > Update Server Tools" ;;
+            *)
+                echo "${tool} is not installed. Install it with: apt-get install ${tool}" ;;
+        esac
         return 1
     fi
     "$@"

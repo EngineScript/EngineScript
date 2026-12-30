@@ -20,8 +20,8 @@
 # already compressed, so the ZIP stores them without compressing them again. site-archive-zip.py
 # writes it.
 #
-# Site exports (vhost-export.sh), the scheduled files backups (enginescript-backup.sh), and the
-# backup before a Wordfence CLI remediation all build their archives here.
+# Site exports (vhost-export.sh) and the scheduled files backups (enginescript-backup.sh) both
+# build their archives here.
 # Needs run_as_www_data from enginescript-common.sh.
 
 # shellcheck source=scripts/functions/shared/enginescript-compression.sh
