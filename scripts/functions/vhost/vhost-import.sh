@@ -510,12 +510,12 @@ DOMAIN="${SITE_URL}"
 # Verify if the extracted domain is already configured. Before anything else changes: the
 # Cloudflare step below can point the domain's A record at this server.
 if es_site_exists "${DOMAIN}"; then
-  echo -e "\n\n${BOLD}Pre-import Check: Failed${NORMAL}\n\nDomain ${DOMAIN} is already configured in EngineScript.\n\nIf you want to replace it, please remove the existing domain first using the ${BOLD}es.menu${NORMAL} command.\n\n"
+  echo -e "\n\n${BOLD}Pre-import Check: Failed${NORMAL}\n\nDomain ${DOMAIN} is already configured in EngineScript.\n\nIf you want to replace it, please remove the existing domain first with: ${BOLD}es.menu${NORMAL} > Domain Configuration Tools > Remove Domain\n\n"
   exit 1
 fi
 LEFTOVERS="$(site_leftovers "${DOMAIN}")"
 if [[ -n "${LEFTOVERS}" ]]; then
-  echo -e "\n\n${BOLD}Pre-import Check: Failed${NORMAL}\n\n${DOMAIN} is not on the site list, but parts of a site are already on this server:\n${LEFTOVERS}\n\nRemove them first: es.menu > Domain Configuration > Remove Domain, then choose to type the domain.\n" >&2
+  echo -e "\n\n${BOLD}Pre-import Check: Failed${NORMAL}\n\n${DOMAIN} is not on the site list, but parts of a site are already on this server:\n${LEFTOVERS}\n\nRemove them first: es.menu > Domain Configuration Tools > Remove Domain, then choose to type the domain.\n" >&2
   exit 1
 fi
 echo "${BOLD}Pre-import Check: Passed${NORMAL}"
@@ -774,7 +774,7 @@ echo "        If the site is NOT working correctly:"
 echo "          - Answer 'n' to the prompt below."
 echo "          - The script will exit WITHOUT removing temporary import files."
 echo "          - You can then investigate the issue."
-echo "          - Afterwards, use the main EngineScript menu (es.menu) -> Domain Configuration -> Remove Domain"
+echo "          - Afterwards, use the main EngineScript menu (es.menu) -> Domain Configuration Tools -> Remove Domain"
 echo "            to clean up the partially imported site."
 echo ""
 echo "============================================================="

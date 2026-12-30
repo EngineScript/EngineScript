@@ -137,6 +137,9 @@ ENGINESCRIPT_AUTO_UPDATE=1
 # a note after each update, and when one fails.
 # These need ENGINESCRIPT_AUTO_UPDATE=1. You can always update by hand: es.menu > Update Software
 #
+# PHP and MariaDB are not updated automatically. Their updates include security fixes, so install
+# them regularly: es.menu > Update Software > Update Ubuntu Software
+#
 # Nginx: rebuilt when Nginx, OpenSSL, PCRE2, or zlib has a new release (sites keep serving throughout)
 AUTO_UPDATE_NGINX=1
 

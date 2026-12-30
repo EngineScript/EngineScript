@@ -271,7 +271,7 @@ describe("navigation", () => {
   });
 
   it("keeps the browser from scrolling on a key it uses, and reads out only the last page", async () => {
-    const { goTo } = openDashboard();
+    openDashboard();
     const link = screen.getByRole("link", { name: "Overview" });
     const event = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
     act(() => {
@@ -280,7 +280,8 @@ describe("navigation", () => {
     expect(event.defaultPrevented).toBe(true);
     await waitFor(() => expect(announcement()).toMatch(/WordPress sites loaded/));
 
-    await goTo("Tools");
+    // Nothing waits between the click and the check, so no timer can fill the region again first
+    act(() => screen.getByRole("link", { name: "Tools" }).click());
     expect(announcement()).toBe("");
     await waitFor(() => expect(announcement()).toBe("Navigated to Tools page"));
   });

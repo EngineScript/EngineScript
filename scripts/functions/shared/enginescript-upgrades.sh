@@ -1420,6 +1420,33 @@ function remove_apt_auto_update_options() {
 
 
 # ----------------------------------------------------------------
+# Install options: say that PHP and MariaDB are not updated automatically
+#
+# The options file's section on automatic updates only described Nginx, so an owner could take PHP
+# and MariaDB to be covered. This adds the template's sentence above Nginx's option. A file without
+# AUTO_UPDATE_NGINX is left alone. ENGINESCRIPT_INSTALL_OPTIONS_FILE overrides the file.
+function add_manual_updates_text() {
+    local options_file="${ENGINESCRIPT_INSTALL_OPTIONS_FILE:-/home/EngineScript/enginescript-install-options.txt}"
+    local first="# PHP and MariaDB are not updated automatically. Their updates include security fixes, so install"
+    local second="# them regularly: es.menu > Update Software > Update Ubuntu Software"
+    local line
+
+    if [[ ! -f "${options_file}" ]] || grep -qxF "${first}" "${options_file}"; then
+        return 0
+    fi
+    # Above the comment on Nginx, or above its option when that comment was removed
+    line="$(grep -n -m 1 '^# Nginx: rebuilt when ' "${options_file}" | cut -d: -f1)"
+    line="${line:-$(grep -n -m 1 '^AUTO_UPDATE_NGINX=' "${options_file}" | cut -d: -f1)}"
+    if [[ -z "${line}" ]]; then
+        return 0
+    fi
+
+    echo "Adding to ${options_file} that PHP and MariaDB are not updated automatically..."
+    sed -i -e "${line}i\\${first}" -e "${line}i\\${second}" -e "${line}i\\#" "${options_file}"
+}
+
+
+# ----------------------------------------------------------------
 # Compile with GCC 15 on Ubuntu 26.04
 #
 # Ubuntu 26.04's gcc-16 is a development snapshot of GCC 16 (16-20260322, "experimental"), not a

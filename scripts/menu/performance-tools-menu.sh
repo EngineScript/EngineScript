@@ -122,20 +122,20 @@ while true
     do
       case $secopt in
         "Disk I/O Monitor (iotop)")
-          run_tool iotop show_disk_io
+          run_menu_tool iotop show_disk_io
           break
           ;;
         "Disk Speed Benchmark (fio)")
-          run_tool fio benchmark_disk
+          run_menu_tool fio benchmark_disk
           pause
           break
           ;;
         "Live Resource Monitor (htop)")
-          run_tool htop htop
+          run_menu_tool htop htop
           break
           ;;
         "Network Traffic (vnstat)")
-          run_tool vnstat vnstat
+          run_menu_tool vnstat vnstat
           pause
           break
           ;;

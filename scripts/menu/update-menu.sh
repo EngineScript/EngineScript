@@ -16,11 +16,17 @@ source /usr/local/bin/enginescript/scripts/functions/shared/enginescript-env.sh 
 
 # Package updates waiting, a pending reboot, and services still running replaced libraries
 show_pending_updates() {
-  local stamp=/var/lib/apt/periodic/update-success-stamp
+  local stamp=/var/lib/apt/periodic/update-success-stamp waiting
   [[ -f "${stamp}" ]] || stamp=/var/cache/apt/pkgcache.bin
   echo ""
   echo "Package updates waiting (as of the last package list refresh, $(date -r "${stamp}" '+%Y-%m-%d %H:%M' 2> /dev/null)):"
-  print_or_none "$(apt list --upgradable 2> /dev/null | tail -n +2)"
+  waiting="$(apt list --upgradable 2> /dev/null | tail -n +2)"
+  print_or_none "${waiting}"
+  if [[ -n "${waiting}" ]]; then
+    echo ""
+    echo "Install them with Update Ubuntu Software in this menu. PHP and MariaDB updates, security"
+    echo "fixes included, are not installed automatically."
+  fi
   echo ""
   if [[ -f /var/run/reboot-required ]]; then
     echo "A reboot is needed, for:"
@@ -51,11 +57,10 @@ while true
       "Update Kernel (experimental)"
       "Update MariaDB"
       "Update Nginx"
-      "Update PHP"
       "Switch PHP Version"
       "Update Server Tools"
       "Update Ubuntu Distribution (apt-get dist-upgrade)"
-      "Update Ubuntu Software (apt-get upgrade)"
+      "Update Ubuntu Software, PHP, MariaDB, and Redis (apt-get upgrade)"
       "Exit Update Software Menu"
     )
     select opt in "${options[@]}"
@@ -79,10 +84,6 @@ while true
           ;;
         "Update Nginx")
           /usr/local/bin/enginescript/scripts/update/nginx-update.sh
-          break
-          ;;
-        "Update PHP")
-          /usr/local/bin/enginescript/scripts/update/php-update.sh
           break
           ;;
         "Switch PHP Version")
@@ -127,10 +128,11 @@ while true
               fi
           done
           if [[ -n "${TARGET_VER}" ]]; then
-              if [[ "${TARGET_VER}" == "${CURRENT_PHP}" ]]; then
+              # With a second version left over from an interrupted switch, the script removes it
+              if [[ "${TARGET_VER}" == "${CURRENT_PHP}" && "$(get_installed_php_versions | wc -l)" -le 1 ]]; then
                   echo ""
-                  echo "PHP ${TARGET_VER} is already installed. No changes needed."
-                  sleep 3
+                  echo "PHP ${TARGET_VER} is already installed. Its patch releases come with Update Ubuntu Software in this menu."
+                  pause
               else
                   /usr/local/bin/enginescript/scripts/update/php-update.sh "${TARGET_VER}"
               fi
@@ -146,7 +148,7 @@ while true
           UCF_FORCE_CONFFOLD=1 apt-get dist-upgrade -o Dpkg::Options::=--force-confold
           break
           ;;
-        "Update Ubuntu Software (apt-get upgrade)")
+        "Update Ubuntu Software, PHP, MariaDB, and Redis (apt-get upgrade)")
           /usr/local/bin/enginescript/scripts/functions/enginescript-apt-update.sh
           break
           ;;

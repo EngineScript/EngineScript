@@ -60,7 +60,7 @@ ONE_TIME_UPGRADES=(
   "grant_site_users_table_stats|MariaDB: site users can read mysql.table_stats (for the MariaDB Health Checks plugin)"
   "ensure_php_soap|PHP: the SOAP extension installed (shipping and payment connectors, Site Health)"
   "migrate_nginx_feed_cookies|Nginx: cached feeds and sitemaps never hand one visitor's cookie to another (security)"
-  "remove_apt_auto_update_options|Install options: AUTO_UPDATE_PHP and AUTO_UPDATE_MARIADB removed (apt brings those patch releases)"
+  "remove_apt_auto_update_options|Install options: AUTO_UPDATE_PHP and AUTO_UPDATE_MARIADB removed (install their updates with Update Ubuntu Software, or with apt)"
   "migrate_nginx_authorization_cache|Nginx: responses to requests with an Authorization header are never cached (security)"
   "migrate_nginx_pq_preference|Nginx: post-quantum key exchange (X25519MLKEM768) preferred, and logged"
   "migrate_nginx_block_hidden_files|Nginx: hidden files such as .env and .git/ are refused (security)"
@@ -83,6 +83,7 @@ ONE_TIME_UPGRADES=(
   "migrate_redis_prefixes|Redis: every site on its own key prefix, so two sites never mix up their caches"
   "migrate_nginx_css_js_file_cache|Nginx: a CSS or JavaScript file that an update replaced is served at once"
   "migrate_nginx_page_aio|Nginx: cached pages are read directly, with less CPU time"
+  "add_manual_updates_text|Install options: a reminder that PHP and MariaDB updates, security fixes included, are not automatic (install them with es.menu > Update Software > Update Ubuntu Software)"
 )
 
 RECORD_ALL=0
