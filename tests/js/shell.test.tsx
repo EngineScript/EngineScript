@@ -72,6 +72,21 @@ describe("refreshing", () => {
     expect(count("/api/services/status")).toBe(2);
   });
 
+  it("leaves no timer and no listener behind when the dashboard is closed", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const { unmount } = openDashboard();
+    // At that moment a refresh waits for the tab, and a message waits to be read out
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60 * 1000));
+    act(() => screen.getByRole("link", { name: "Tools" }).click());
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+
+    hidden.mockClear();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(hidden).not.toHaveBeenCalled();
+  });
+
   it("shows when the open page last loaded, not when a refresh failed", async () => {
     vi.useFakeTimers({ now: new Date("2026-11-14T10:00:00Z"), shouldAdvanceTime: true });
     let fail = false;

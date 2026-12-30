@@ -1,8 +1,8 @@
 /**
  * The System, Sites, and Tools pages.
  */
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { announcement, failure, held, json, openDashboard, rendered, responses, row } from "./helpers";
 
 const FILE_MANAGER = "https://admin.example.test/tinyfilemanager/tinyfilemanager.php";
@@ -116,6 +116,18 @@ describe("the system page", () => {
     }
   });
 
+  it("asks again when a Retry and the automatic refresh come together", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { count, goTo } = openDashboard({ api: { "GET /api/system/info": json({ error: "Endpoint not found" }, 404) } });
+    await goTo("System");
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    act(() => {
+      vi.advanceTimersByTime(5 * 60 * 1000);
+      retry.click();
+    });
+    await waitFor(() => expect(count("/api/system/info")).toBe(2));
+  });
+
   it.each(["7", "\"text\"", "null"])("shows an answer that is no object as an error: %s", async (body) => {
     const { goTo } = openDashboard({ api: { "GET /api/system/info": { status: 200, body } } });
     await goTo("System");
@@ -151,6 +163,8 @@ describe("the sites page", () => {
       await user.click(screen.getByRole("button", { name: "Refresh" }));
       await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(next.length + 1));
     }
+    // React reports rows that it cannot tell apart
+    expect(console.error).not.toHaveBeenCalled();
   });
 
   it.each([{}, { error: "text" }])("shows an answer that is not a list as an error: %j", async (answer) => {
@@ -233,10 +247,10 @@ describe("tools", () => {
     [json({ available: true, config_exists: false, version: "2.6" }), "Unavailable"],
     [json({ available: false, config_exists: true }), "Unavailable"],
     [json({ error: "Endpoint not found" }, 404), "Status could not be loaded"]
-  ])("shows the file manager's state: %j", async (response, status) => {
+  ])("shows the file manager's state below its description: %j", async (response, status) => {
     const { goTo } = openDashboard({ api: { "GET /api/tools/filemanager/status": response } });
     await goTo("Tools");
-    expect(await screen.findByText(status)).toBeTruthy();
+    expect((await screen.findByText(status)).previousElementSibling?.textContent).toBe("Browse and manage files");
   });
 
   it.each([

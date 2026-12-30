@@ -63,6 +63,9 @@ describe("services", () => {
     expect(service("mysql").getByText("Stopped").dataset.stateBadge).toBe("bad");
     expect(service("redis").getByText("Unknown").dataset.stateBadge).toBe("neutral");
     expect(service("php").getByText("Unknown")).toBeTruthy();
+    // The dot before the words has a color of its own for each state
+    const dots = ["good", "bad", "neutral"].map((state) => document.querySelector(`[data-state-badge="${state}"] > span`)!.className.match(/\bbg-[\w-]+/)?.[0]);
+    expect(new Set(dots.filter(Boolean)).size).toBe(3);
   });
 
   it("tells a stopped service from one that the server got no answer about", async () => {
@@ -129,6 +132,16 @@ describe("uptime", () => {
     expect(row(name).queryByRole("link", { name }) !== null).toBe(linked);
   });
 
+  it("keeps apart two monitors of the same address", async () => {
+    const monitors = ["Website", "Ping"].map((name) => ({ name, url: "https://a.example", status: 2, uptime_day: null }));
+    openDashboard({ api: { "GET /api/monitoring/uptime/monitors": json({ enabled: true, monitors }) } });
+    await screen.findByText("Website");
+
+    expect(row("Ping").getByRole("link")).toBeTruthy();
+    // React reports rows that it cannot tell apart
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
   it.each([["an empty list", responses["uptime-empty"]], ["no list", { "GET /api/monitoring/uptime/monitors": json({ enabled: true }) }]])("says when the account has no monitors: %s", async (_name, api) => {
     openDashboard({ api });
     expect(await screen.findByText("No monitors yet")).toBeTruthy();
@@ -136,11 +149,16 @@ describe("uptime", () => {
 
   it("shows UptimeRobot's own error", async () => {
     openDashboard({ api: { "GET /api/monitoring/uptime/monitors": json({ enabled: true, monitors: [], error: "UptimeRobot request limit reached; try again later" }) } });
-    expect(await screen.findByText("UptimeRobot request limit reached; try again later")).toBeTruthy();
+    const message = await screen.findByText("UptimeRobot request limit reached; try again later");
+    expect(message.previousElementSibling?.textContent).toBe("Uptime could not be loaded");
+    expect(message.className).toContain("text-muted-foreground");
   });
 });
 
 describe("failures", () => {
+  /** The browser's console has the error behind the message on the page. */
+  const expectLogged = (cause: unknown) => expect(console.error).toHaveBeenCalledWith("Failed to load %s:", "/api/services/status", expect.objectContaining({ cause }));
+
   it.each([["rate-limited", "Rate limit exceeded"], ["no-session", "Session storage unavailable"]])("shows the API's own message: %s", async (name, message) => {
     openDashboard({ answer: ({ url }) => (url.includes("uptime") ? failure(name) : undefined) });
 
@@ -153,6 +171,7 @@ describe("failures", () => {
     openDashboard({ answer: ({ url }) => (url.includes("services") ? Promise.reject(new TypeError("Failed to fetch")) : undefined) });
     expect(await screen.findByText("The server could not be reached")).toBeTruthy();
     expect(screen.queryByText("Failed to fetch")).toBeNull();
+    expectLogged(new TypeError("Failed to fetch"));
   });
 
   it("shows the status when the API's error is not text", async () => {
@@ -169,6 +188,7 @@ describe("failures", () => {
     openDashboard({ answer: ({ url }) => new Response(url.includes("services") ? "<html>" : "null") });
 
     await waitFor(() => expect(screen.getAllByText("The server sent an unexpected answer")).toHaveLength(2));
+    expectLogged(expect.any(SyntaxError));
   });
 
   it("says when a request runs out of time", async () => {
@@ -177,6 +197,7 @@ describe("failures", () => {
       answer: ({ url, signal }) => (url.includes("services") ? new Promise((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason))) : undefined)
     });
     expect(await screen.findByText("The server did not answer within 0.05 seconds")).toBeTruthy();
+    expectLogged(expect.objectContaining({ name: "TimeoutError" }));
   });
 
   it("keeps the navigation when a page cannot be drawn", async () => {

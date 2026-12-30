@@ -1,9 +1,9 @@
 /**
  * Clearing the caches, and the CSRF token it needs.
  */
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import { failure, json, openDashboard, rendered, responses, toasts } from "./helpers";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { failure, held, json, openDashboard, rendered, responses, toasts } from "./helpers";
 
 const cache = (type: string) => within(document.querySelector<HTMLElement>(`[data-cache="${type}"]`)!);
 
@@ -103,6 +103,22 @@ describe("caches", () => {
     await waitFor(() => expect(count("/api/cache/status")).toBe(3));
   });
 
+  it("loads the status again when a clear and the automatic refresh come together", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { answer, finish } = held("/api/cache/clear", json({ success: true }));
+    const { count, goTo, user } = openDashboard({ answer });
+    await goTo("Tools");
+    await user.click(await screen.findByRole("button", { name: "Clear Redis" }));
+    await waitFor(() => expect(count("/api/cache/clear", "POST")).toBe(1));
+    await act(async () => {
+      vi.advanceTimersByTime(5 * 60 * 1000);
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await screen.findByText("Redis cleared");
+    await waitFor(() => expect(count("/api/cache/status")).toBe(2));
+  });
+
   it("reports a failed clear, and loads the status again", async () => {
     const { count, goTo, user } = openDashboard({ api: { "POST /api/cache/clear redis": responses.failures["POST /api/cache/clear redis"] } });
     await goTo("Tools");
@@ -124,6 +140,20 @@ describe("caches", () => {
     await user.click(screen.getByRole("button", { name: "Clear all" }));
     expect(await screen.findByText(message)).toBeTruthy();
     expect(toasts()).toHaveLength(1);
+  });
+
+  it("counts a cache that the answer leaves out as not cleared", async () => {
+    const { goTo, user } = openDashboard({ api: { "POST /api/cache/clear redis,fastcgi,opcache": json({ success: false, results: { redis: { success: true } } }) } });
+    await goTo("Tools");
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(await screen.findByText("FastCGI and OPcache could not be cleared. Everything else was cleared.")).toBeTruthy();
+  });
+
+  it("reports an answer to a clear that is not JSON", async () => {
+    const { goTo, user } = openDashboard({ answer: ({ method }) => (method === "POST" ? new Response("<html>") : undefined) });
+    await goTo("Tools");
+    await user.click(await screen.findByRole("button", { name: "Clear Redis" }));
+    expect(await screen.findByText("The server sent an unexpected answer")).toBeTruthy();
   });
 
   it("reports a clear that did not reach the server, and leaves the status as it is", async () => {
