@@ -415,7 +415,8 @@ jobs:
 
       - name: Security Check for known vulnerabilities in dependencies
         id: security_checker
-        uses: symfonycorp/security-checker-action@258311ef7ac571f1310780ef3d79fc5abef642b5  # v5
+        # An advisory for a locked package fails the job; an abandoned package is only listed.
+        run: composer audit --locked --abandoned=report
 
       # The control panel's own code: no shell, eval, unserialize, or include of a computed path.
       # The two allowed uses are the panel's command runner (proc_open with an argv array) and
