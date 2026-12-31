@@ -238,7 +238,7 @@ EngineScript includes a web-based admin control panel at `https://admin.yourdoma
 |ACME.sh|3.1.8|<https://github.com/acmesh-official/acme.sh>|
 |**Web Server**|||
 |NGINX MAINLINE|1.31.11|<https://nginx.org/en/download.html>|
-|NGINX CACHE PURGE|4.0.4|<https://github.com/nginx-modules/ngx_cache_purge>|
+|NGINX CACHE PURGE|4.0.5|<https://github.com/nginx-modules/ngx_cache_purge>|
 |NGINX HEADERS MORE|0.42|<https://github.com/openresty/headers-more-nginx-module>|
 |NGINX BROTLI|Latest|<https://github.com/google/ngx_brotli>|
 |OPENSSL|4.1.1|<https://www.openssl.org/source/>|
@@ -259,8 +259,8 @@ EngineScript includes a web-based admin control panel at `https://admin.yourdoma
 |**Content Management System (CMS)**|||
 |WORDPRESS|Latest|<https://wordpress.org>|
 |PLUGIN: Action Scheduler *(optional)*||<https://wordpress.org/plugins/action-scheduler/>|
-|PLUGIN: EngineScript Site Exporter *(optional)*|2.2.1|[https://github.com/EngineScript/enginescript-site-exporter](https://github.com/EngineScript/enginescript-site-exporter)|
-|PLUGIN: EngineScript Site Optimizer *(optional)*|2.7.0|[https://github.com/EngineScript/enginescript-site-optimizer](https://github.com/EngineScript/enginescript-site-optimizer)|
+|PLUGIN: EngineScript Site Exporter *(optional)*|2.2.2|[https://github.com/EngineScript/enginescript-site-exporter](https://github.com/EngineScript/enginescript-site-exporter)|
+|PLUGIN: EngineScript Site Optimizer *(optional)*|2.7.1|[https://github.com/EngineScript/enginescript-site-optimizer](https://github.com/EngineScript/enginescript-site-optimizer)|
 |PLUGIN: MariaDB Health Checks *(highly recommended)*||<https://wordpress.org/plugins/mariadb-health-checks/>|
 |PLUGIN: Nginx Helper *(required)*||<https://wordpress.org/plugins/nginx-helper/>|
 |PLUGIN: Performance Lab *(optional)*||<https://wordpress.org/plugins/performance-lab/>|
