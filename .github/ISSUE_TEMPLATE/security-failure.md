@@ -21,7 +21,7 @@ dependency installation does not show a problem in the code.
 
 ### What the job checks
 
-The job runs the dependency vulnerability check (Symfony's security checker on `composer.lock`) and the scan of the control panel's PHP for shell or code execution, `unserialize()`, computed includes, `proc_open()` outside `SystemProcessRunner`, and superglobal reads outside `Request` and `Session`.
+The job runs the dependency vulnerability check (`composer audit` on `composer.lock`) and the scan of the control panel's PHP for shell or code execution, `unserialize()`, computed includes, `proc_open()` outside `SystemProcessRunner`, and superglobal reads outside `Request` and `Session`.
 
 ### Next steps
 
